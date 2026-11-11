@@ -1,0 +1,69 @@
+package com.jim.studentlens
+
+/**
+ * Every tunable number in one place, so nothing is hard-coded across the code.
+ * Experiments only need changes here.
+ */
+data class RecognitionConfig(
+    // --- Recognition: when to show a name (all must hold, see IdentityDecider) ---
+    /** Only try to match faces turned at most this far left/right (degrees). */
+    val recognitionMaxYawDegrees: Float = 35f,
+    /** Best student's similarity must be at least this. */
+    val matchThreshold: Float = 0.6f,
+    /** Best minus second-best similarity must be at least this. */
+    val minMargin: Float = 0.1f,
+    /** The same student must win this many frames in a row. */
+    val requiredConsecutiveFrames: Int = 5,
+    /**
+     * Once confirmed, a name stays on its face while the face is in view (see
+     * NameTracker). If the face is not detected for longer than this, it is gone.
+     */
+    val lostFaceGraceMs: Long = 500,
+
+    // --- Crosshair: which face is recognised (see FaceSelector) ---
+    /**
+     * The face closest to the crosshair is recognised. The face already being
+     * followed stays chosen unless another is closer by more than this fraction
+     * of its width (or the crosshair is on the other face), to avoid flicker.
+     */
+    val crosshairSwitchMargin: Float = 0.5f,
+
+    // --- Learning: extra templates collected while recognising (see TemplateLearner) ---
+    /** Only learn when the score is at least this… */
+    val learnMinScore: Float = 0.75f,
+    /** …and beats the second-best student by at least this. */
+    val learnMinMargin: Float = 0.25f,
+    /** The face must also match the student's own enrolment at least this well. */
+    val learnAnchorMinScore: Float = 0.5f,
+    /** Skip faces this similar to a template the student already has (nothing new). */
+    val learnMaxSimilarity: Float = 0.9f,
+    /** Learn at most one template per student this often. */
+    val learnIntervalMs: Long = 3000,
+    /** Learned templates kept per student; the oldest is replaced after that. */
+    val learnMaxTemplates: Int = 15,
+
+    // --- Enrolment quality (both modes) ---
+    /**
+     * Minimum face width in pixels. 112 = the model's input size: a smaller face
+     * would have to be enlarged, which adds no detail.
+     */
+    val minFaceSizePx: Int = 112,
+    /** Minimum sharpness (variance of Laplacian on the 112x112 face) – below is "blurry". */
+    val minSharpness: Float = 50f,
+    /** "Roughly frontal": max head turn / tilt in degrees for a single photo or the straight pose. */
+    val enrolFrontalMaxDegrees: Float = 15f,
+
+    // --- Camera capture ---
+    /** After pressing Capture, keep trying frames for this long before giving up. */
+    val captureWindowMs: Long = 1500,
+
+    // --- Multi-capture enrolment (optional mode, see AppSettings) ---
+    /** Captures needed before "Finish" is allowed (the maximum is one per pose step). */
+    val minCaptures: Int = 3,
+    /** A new capture must have at least this similarity to capture 1 (same person). */
+    val sameStudentMinSimilarity: Float = 0.4f,
+    val turnMinDegrees: Float = 12f,
+    val turnMaxDegrees: Float = 35f,
+    val tiltMinDegrees: Float = 8f,
+    val tiltMaxDegrees: Float = 30f,
+)

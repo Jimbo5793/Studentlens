@@ -1,0 +1,223 @@
+package com.jim.studentlens.camera
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
+import android.hardware.usb.UsbConstants
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
+import android.os.SystemClock
+import android.util.Log
+import android.view.TextureView
+import com.herohan.uvcapp.CameraException
+import com.herohan.uvcapp.CameraHelper
+import com.herohan.uvcapp.ICameraHelper
+import com.serenegiant.usb.IFrameCallback
+import com.serenegiant.usb.Size
+import com.serenegiant.usb.UVCCamera
+import java.nio.ByteBuffer
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import kotlin.math.max
+
+/**
+ * The Rokid glasses' camera, read directly over USB.
+ *
+ * Android does detect the glasses' camera, but Samsung's camera system does not
+ * offer it to apps, and it streams video with isochronous USB transfers, which
+ * Android's Java USB API cannot read. So the UVCAndroid library (libusb/libuvc)
+ * talks to it. Android asks once for permission to use the USB device.
+ *
+ * Frames are handed on like CameraX does with KEEP_ONLY_LATEST: while one frame
+ * is being processed, new ones are dropped, so results never lag behind.
+ * The live image is shown in [preview], cropped to fill it like PreviewView.
+ */
+class GlassesUsbCamera(
+    private val context: Context,
+    private val preview: TextureView,
+) {
+    /** Reports problems, e.g. permission refused. Called on the main thread. */
+    var onError: ((String) -> Unit)? = null
+
+    private var helper: CameraHelper? = null
+    private var onFrame: ((CameraFrame) -> Unit)? = null
+    private var selected = false
+
+    @Volatile private var frameWidth = 0
+    @Volatile private var frameHeight = 0
+    @Volatile private var busy = false
+    /** Reused for every frame (only one is processed at a time) to avoid 5 MB of garbage per frame. */
+    private var bitmap: Bitmap? = null
+    private var sizeWarned = false
+    private val processExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+
+    /** True when a USB video device (the glasses' camera) is plugged in. */
+    fun isPluggedIn(): Boolean = findCamera() != null
+
+    /** Call on the main thread. */
+    fun start(onFrame: (CameraFrame) -> Unit) {
+        if (helper != null) return
+        this.onFrame = onFrame
+        selected = false
+        val h = CameraHelper()
+        helper = h
+        h.setStateCallback(stateCallback)
+        // Already plugged in: no attach event will come, so pick it now
+        findCamera()?.let { select(it) }
+    }
+
+    /** Call on the main thread. */
+    fun stop() {
+        val h = helper ?: return
+        helper = null
+        onFrame = null
+        try {
+            h.stopPreview()
+            h.closeCamera()
+        } catch (e: Exception) {
+            Log.w(TAG, "Closing glasses camera", e)
+        }
+        h.release()
+        Log.i(TAG, "Glasses camera stopped")
+    }
+
+    private fun select(device: UsbDevice) {
+        if (selected) return
+        selected = true
+        Log.i(TAG, "Selecting glasses camera ${device.productName} (asks for USB permission the first time)")
+        helper?.selectDevice(device)
+    }
+
+    private val stateCallback = object : ICameraHelper.StateCallback {
+        override fun onAttach(device: UsbDevice) {
+            if (isVideoDevice(device)) select(device)
+        }
+
+        override fun onDeviceOpen(device: UsbDevice, isFirstOpen: Boolean) {
+            helper?.openCamera()
+        }
+
+        override fun onCameraOpen(device: UsbDevice) {
+            val h = helper ?: return
+            // The size given to openCamera() is ignored; it only takes effect this way
+            val sizes = h.supportedSizeList
+            Log.i(TAG, "Glasses camera sizes: $sizes")
+            val picked = pickSize(sizes)
+            picked?.let { h.setPreviewSize(it) }
+            h.startPreview()
+            // getPreviewSize() keeps reporting the old size after setPreviewSize(), so trust our pick
+            val size = picked ?: h.previewSize
+            frameWidth = size.width
+            frameHeight = size.height
+            Log.i(TAG, "Glasses camera started: ${size.width}x${size.height} @${size.fps}fps type=${size.type}")
+            h.setFrameCallback(frameCallback, UVCCamera.PIXEL_FORMAT_RGBX)
+            preview.surfaceTexture?.let { h.addSurface(it, false) }
+            preview.surfaceTextureListener = surfaceListener
+            preview.post { fitPreview() }
+        }
+
+        override fun onCameraClose(device: UsbDevice) {
+            preview.surfaceTexture?.let { helper?.removeSurface(it) }
+        }
+
+        override fun onDeviceClose(device: UsbDevice) = Unit
+
+        override fun onDetach(device: UsbDevice) {
+            Log.i(TAG, "Glasses camera unplugged")
+            selected = false
+            onError?.invoke("Glasses camera unplugged")
+        }
+
+        override fun onCancel(device: UsbDevice) {
+            selected = false
+            onError?.invoke("USB permission refused – choose the glasses camera again to retry")
+        }
+
+        override fun onError(device: UsbDevice?, e: CameraException?) {
+            Log.e(TAG, "Glasses camera error", e)
+            onError?.invoke("Glasses camera error: ${e?.message}")
+        }
+    }
+
+    private val frameCallback = IFrameCallback { buffer -> onUsbFrame(buffer) }
+
+    /** Called on the library's thread with RGBX bytes; copied before it returns. */
+    private fun onUsbFrame(buffer: ByteBuffer) {
+        val target = onFrame ?: return
+        val w = frameWidth
+        val h = frameHeight
+        if (busy || w == 0 || h == 0) return
+        if (buffer.capacity() < w * h * 4) {
+            if (!sizeWarned) Log.e(TAG, "Glasses frame is ${buffer.capacity()} bytes, expected ${w}x$h RGBX – skipping frames")
+            sizeWarned = true
+            return
+        }
+
+        val reused = bitmap?.takeIf { it.width == w && it.height == h }
+            ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { bitmap = it }
+        buffer.rewind()
+        reused.copyPixelsFromBuffer(buffer) // RGBX bytes match ARGB_8888's memory layout
+        val frame = CameraFrame(reused, SystemClock.elapsedRealtimeNanos())
+
+        busy = true
+        processExecutor.execute {
+            try {
+                target(frame)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private val surfaceListener = object : TextureView.SurfaceTextureListener {
+        override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+            helper?.addSurface(surface, false)
+            fitPreview()
+        }
+        override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) = fitPreview()
+        override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+            helper?.removeSurface(surface)
+            return true
+        }
+        override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+    }
+
+    /** Crop to fill the view (like PreviewView's FILL_CENTER), so FaceOverlayView's boxes line up. */
+    private fun fitPreview() {
+        val vw = preview.width.toFloat()
+        val vh = preview.height.toFloat()
+        if (vw == 0f || vh == 0f || frameWidth == 0) return
+        val scale = max(vw / frameWidth, vh / frameHeight)
+        preview.setTransform(Matrix().apply {
+            setScale(frameWidth * scale / vw, frameHeight * scale / vh, vw / 2f, vh / 2f)
+        })
+    }
+
+    /**
+     * Left alone, the camera opens at its full 3264x2448, which makes every frame
+     * about 3x slower to process. [PREFERRED_WIDTH]x[PREFERRED_HEIGHT] keeps the
+     * full 4:3 field of view with plenty of detail for faces. MJPEG is preferred
+     * because the camera only manages a few frames per second uncompressed.
+     */
+    private fun pickSize(sizes: List<Size>?): Size? {
+        if (sizes.isNullOrEmpty()) return null
+        val mjpeg = sizes.filter { it.type == UVC_FRAME_MJPEG }.ifEmpty { sizes }
+        return mjpeg.firstOrNull { it.width == PREFERRED_WIDTH && it.height == PREFERRED_HEIGHT }
+            ?: mjpeg.filter { it.width <= PREFERRED_WIDTH }.maxByOrNull { it.width * it.height }
+    }
+
+    private fun findCamera(): UsbDevice? =
+        context.getSystemService(UsbManager::class.java).deviceList.values.firstOrNull(::isVideoDevice)
+
+    private fun isVideoDevice(device: UsbDevice): Boolean =
+        (0 until device.interfaceCount).any { device.getInterface(it).interfaceClass == UsbConstants.USB_CLASS_VIDEO }
+
+    private companion object {
+        const val TAG = "StudentLens"
+        const val PREFERRED_WIDTH = 1280
+        const val PREFERRED_HEIGHT = 960
+        /** UVC descriptor subtype of MJPEG frames, as reported in Size.type (5 = uncompressed). */
+        const val UVC_FRAME_MJPEG = 7
+    }
+}
