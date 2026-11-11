@@ -32,6 +32,17 @@ For every camera frame:
 
 All thresholds are in `core/src/main/java/com/jim/studentlens/RecognitionConfig.kt`.
 
+## Install
+
+1. Download the latest `StudentLens-*.apk` from the [Releases](../../releases) page onto the phone and open it. Android will ask to allow installing apps from this source.
+2. Open StudentLens and allow camera access.
+3. Enrol students: **Enrol** → gallery photo, camera photo or five-pose capture. Students are stored on the phone only, so each phone starts empty.
+4. Plug the Rokid glasses into the phone's USB-C port. If Samsung DeX starts, turn it off in quick settings so the glasses act as a second screen.
+5. Tap **Camera → Rokid glasses camera** and allow USB access when asked.
+6. Optional: **Settings → Align glasses…** to line up the boxes in the glasses with the real faces for the wearer.
+
+Builds on the Releases page are signed with a development key. If a different build of StudentLens is already installed, uninstall it first (this deletes its enrolled students).
+
 ## Project structure
 
 | Module | Contents |
