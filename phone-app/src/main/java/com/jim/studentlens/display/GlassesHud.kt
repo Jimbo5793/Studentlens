@@ -60,7 +60,7 @@ class GlassesHud(private val context: Context) : Display {
 
     override fun showCard(student: Student?) {
         val name = student?.details?.name?.uppercase()
-        val details = student?.let { "${it.details.group}  ·  Year ${it.details.year}" }
+        val details = student?.details?.groupAndRole
         mainHandler.post {
             if (name == cardName && details == cardDetails) return@post
             cardName = name

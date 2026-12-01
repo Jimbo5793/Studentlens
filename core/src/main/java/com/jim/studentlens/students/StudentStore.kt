@@ -13,7 +13,7 @@ import java.util.Locale
 
 /**
  * Saves enrolled students in a JSON file in the app's private storage
- * (other apps cannot read it). Only names, group, year and templates are
+ * (other apps cannot read it). Only names, group, year/staff and templates are
  * stored – never face images.
  *
  * AtomicFile writes to a temporary file first and swaps it in at the end, so
@@ -25,7 +25,7 @@ import java.util.Locale
  * [loadProblem] says what happened so the app can tell the user.
  *
  * File format:
- * { "students": [ { "id", "name", "group", "year", "source",
+ * { "students": [ { "id", "name", "group", "year" (null for staff), "staff", "source",
  *                   "templates": [ { "pose", "embedding": [128 numbers] } ] } ] }
  */
 class StudentStore(private val dir: File) {
@@ -155,7 +155,8 @@ class StudentStore(private val dir: File) {
         .put("id", s.id)
         .put("name", s.details.name)
         .put("group", s.details.group)
-        .put("year", s.details.year)
+        .put("year", s.details.year ?: JSONObject.NULL)
+        .put("staff", s.details.isStaff)
         .put("source", s.source.name)
         .put("templates", JSONArray().apply {
             s.templates.forEach { t ->
@@ -187,9 +188,13 @@ class StudentStore(private val dir: File) {
         }
         val name = o.getString("name")
         require(name.isNotBlank()) { "student without a name" }
+        // Students saved before "staff" existed are students
+        val staff = o.optBoolean("staff", false)
+        val year = if (o.isNull("year")) null else o.getInt("year")
+        require(staff || year != null) { "student without a year" }
         val student = Student(
             id = o.getString("id"),
-            details = StudentDetails(name, o.getString("group"), o.getInt("year")),
+            details = StudentDetails(name, o.getString("group"), if (staff) null else year, staff),
             // Students saved before "source" existed were enrolled with multi-capture
             source = EnrolmentSource.entries.find { it.name == o.optString("source") } ?: EnrolmentSource.MULTI_CAPTURE,
             templates = kept,

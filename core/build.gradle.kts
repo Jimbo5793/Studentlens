@@ -35,6 +35,8 @@ dependencies {
     // TensorFlow Lite runtime (standalone, CPU) to run MobileFaceNet
     implementation("org.tensorflow:tensorflow-lite:2.17.0")
 
+    // Plain JVM tests (src/test) for rules that need no Android
+    testImplementation("junit:junit:4.13.2")
     androidTestImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

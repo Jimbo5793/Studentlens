@@ -10,12 +10,27 @@ class FaceTemplate(
     val pose: String,
 )
 
-/** What the teacher types in when enrolling. */
+/**
+ * What the teacher types in when enrolling. Staff members have no year.
+ * Group names may contain letters, digits, hyphens and brackets, e.g.
+ * "9723005", "9723005-1" or "9723005(a)".
+ */
 data class StudentDetails(
     val name: String,
     val group: String,
-    val year: Int,
-)
+    val year: Int?,
+    val isStaff: Boolean = false,
+) {
+    /** The card's second line: "9723005-1  ·  Year 2" or "9723005-1  ·  Staff". */
+    val groupAndRole: String get() = "$group  ·  ${if (isStaff) "Staff" else "Year $year"}"
+
+    companion object {
+        val YEARS = 1..5
+        private val GROUP = Regex("[A-Za-z0-9()\\-]{1,32}")
+
+        fun isValidGroup(group: String): Boolean = GROUP.matches(group)
+    }
+}
 
 /** How a student was enrolled – kept so the accuracy of the methods can be compared. */
 enum class EnrolmentSource { GALLERY_PHOTO, CAMERA_PHOTO, MULTI_CAPTURE }

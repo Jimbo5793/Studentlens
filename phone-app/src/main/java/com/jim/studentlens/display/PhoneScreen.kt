@@ -26,7 +26,7 @@ class PhoneScreen(
 
     override fun showCard(student: Student?) {
         val text = student?.let {
-            "${it.details.name.uppercase()}\n${it.details.group}  ·  Year ${it.details.year}"
+            "${it.details.name.uppercase()}\n${it.details.groupAndRole}"
         }
         card.post {
             if (text == null) {

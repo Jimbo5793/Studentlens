@@ -154,6 +154,37 @@ class StudentStoreTest {
     }
 
     @Test
+    fun staffAreSavedWithoutAYear() {
+        val staff = student("1", "Prof. Denis", axis(0)).let {
+            it.copy(details = StudentDetails("Prof. Denis", "9723005(a)", null, isStaff = true))
+        }
+        StudentStore(dir).add(staff)
+        val back = StudentStore(dir).students.single().details
+        assertTrue(back.isStaff)
+        assertNull(back.year)
+        assertEquals("9723005(a)  ·  Staff", back.groupAndRole)
+    }
+
+    @Test
+    fun filesFromBeforeStaffExistedStillLoad() {
+        file.writeText("""{"students":[{"id":"1","name":"Anna","group":"100","year":5,"source":"CAMERA_PHOTO",
+            "templates":[{"pose":"PHOTO","embedding":${JSONArray(axis(0).map { it.toDouble() })}}]}]}""")
+        val loaded = StudentStore(dir)
+        assertNull(loaded.loadProblem)
+        val anna = loaded.students.single().details
+        assertFalse(anna.isStaff)
+        assertEquals(5, anna.year)
+    }
+
+    @Test
+    fun aStudentWithoutAYearIsUnreadable() {
+        file.writeText("""{"students":[{"id":"1","name":"Anna","group":"100","year":null,"templates":[]}]}""")
+        val loaded = StudentStore(dir)
+        assertTrue(loaded.students.isEmpty())
+        assertNotNull(loaded.loadProblem)
+    }
+
+    @Test
     fun duplicateNamesAreFoundIgnoringCaseAndSpaces() {
         val store = StudentStore(dir)
         store.add(student("1", "Jim O'Brien", axis(0)))

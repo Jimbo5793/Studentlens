@@ -10,6 +10,7 @@ import android.text.InputType
 import android.util.Log
 import android.view.View
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -311,25 +312,36 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
-    /** Step 2: name, group and year, validated before continuing. */
+    /** Step 2: name, group and year (or staff), validated before continuing. */
     private fun askForDetails(onDone: (StudentDetails) -> Unit) {
         val nameInput = EditText(this).apply {
             hint = "Name"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
         }
         val groupInput = EditText(this).apply {
-            hint = "Group (e.g. IT-21)"
+            hint = "Group (e.g. 9723005 or 9723005-1)"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
         }
         val yearInput = EditText(this).apply {
-            hint = "Year (e.g. 2)"
+            hint = "Year (1–5)"
             inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        val staffBox = CheckBox(this).apply {
+            text = "Staff member (no year)"
+            setOnCheckedChangeListener { _, staff ->
+                yearInput.isEnabled = !staff
+                if (staff) {
+                    yearInput.text.clear()
+                    yearInput.error = null
+                }
+            }
         }
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 16, 48, 0)
             addView(nameInput)
             addView(groupInput)
+            addView(staffBox)
             addView(yearInput)
         }
 
@@ -346,23 +358,28 @@ class MainActivity : ComponentActivity() {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val name = nameInput.text.toString().trim().replace(Regex("\\s+"), " ")
                 val group = groupInput.text.toString().trim()
-                val year = yearInput.text.toString().toIntOrNull()
+                val staff = staffBox.isChecked
+                val year = if (staff) null else yearInput.text.toString().toIntOrNull()
+                val years = StudentDetails.YEARS
                 val existing = store.findByName(name)
                 when {
                     name.isEmpty() -> nameInput.error = "Required"
                     group.isEmpty() -> groupInput.error = "Required"
-                    year == null || year !in 1..10 -> yearInput.error = "Enter a year from 1 to 10"
+                    !StudentDetails.isValidGroup(group) ->
+                        groupInput.error = "Use only letters, digits, hyphens and brackets, e.g. 9723005-1 or 9723005(a)"
+                    !staff && (year == null || year !in years) ->
+                        yearInput.error = "Enter a year from ${years.first} to ${years.last}"
                     existing != null && existing.details.group.equals(group, ignoreCase = true) ->
                         nameInput.error = "${existing.details.name} (${existing.details.group}) is already enrolled. " +
                             "Delete them in Students first to enrol again."
                     existing != null && StudentStore.normaliseName(name) != allowedDuplicate -> {
                         allowedDuplicate = StudentStore.normaliseName(name)
                         nameInput.error = "A student with this name is already enrolled " +
-                            "(${existing.details.group}, year ${existing.details.year}). Tap Continue again to enrol anyway."
+                            "(${existing.details.groupAndRole}). Tap Continue again to enrol anyway."
                     }
                     else -> {
                         dialog.dismiss()
-                        onDone(StudentDetails(name, group, year))
+                        onDone(StudentDetails(name, group, year, staff))
                     }
                 }
             }
@@ -483,7 +500,7 @@ class MainActivity : ComponentActivity() {
 
         AlertDialog.Builder(this)
             .setTitle("Save this student?")
-            .setMessage("Name: ${d.name}\nGroup: ${d.group}\nYear: ${d.year}\nMethod: $method\n$templates")
+            .setMessage("Name: ${d.name}\nGroup: ${d.group}\n${if (d.isStaff) "Staff" else "Year: ${d.year}"}\nMethod: $method\n$templates")
             .setCancelable(false)
             .setPositiveButton("Save") { _, _ ->
                 val saved = store.add(enrolment.toStudent())
@@ -506,7 +523,7 @@ class MainActivity : ComponentActivity() {
         }
         val rows = students.map {
             val learned = it.templates.count { t -> t.pose == TemplateLearner.LEARNED }
-            "${it.details.name} – ${it.details.group}, year ${it.details.year} " +
+            "${it.details.name} – ${it.details.groupAndRole} " +
                 "(${it.source.name.lowercase().replace('_', ' ')}, ${it.templates.size - learned} enrolled + $learned learned templates)"
         }
         AlertDialog.Builder(this)
