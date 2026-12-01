@@ -54,7 +54,7 @@ class MultiCaptureEnrolment(
         }
 
         if (step == PoseStep.TURN_ONE_SIDE) firstTurnYaw = faces[0].yawDegrees
-        captured += FaceTemplate(embedding, step.name)
+        captured += FaceTemplate(embedding, step.name, makeTemplate.modelId)
         return CaptureOutcome.Accepted("Captured: ${step.instruction.lowercase()}")
     }
 

@@ -41,7 +41,7 @@ class TemplateLearnerTest {
         IdentityDecider.Decision(s, Candidate(s, score), score - margin, margin, "showing")
 
     private fun consider(
-        learner: TemplateLearner = TemplateLearner(config),
+        learner: TemplateLearner = TemplateLearner(config, TestData.MODEL),
         s: Student = anna,
         d: IdentityDecider.Decision = decision(s),
         template: FloatArray = live,
@@ -79,8 +79,21 @@ class TemplateLearnerTest {
     fun skipsFacesThatNoLongerMatchTheEnrolment() {
         // Matches a learned template, but only 0.4 similar to the enrolled photo
         val drifted = vector(0.4f, 0f, 0.9f)
-        val withLearned = anna.copy(templates = anna.templates + FaceTemplate(vector(0.3f, 0f, 1f), TemplateLearner.LEARNED))
+        val withLearned = anna.copy(templates = anna.templates + FaceTemplate(vector(0.3f, 0f, 1f), TemplateLearner.LEARNED, TestData.MODEL))
         assertNull(consider(s = withLearned, d = decision(withLearned), template = drifted))
+    }
+
+    @Test
+    fun skipsFacesLessLikeTheEnrolmentThanARecognisedFace() {
+        // 0.55 like the enrolled photo: enough before (0.5), but below the 0.6 needed to show a name
+        assertNull(consider(template = vector(0.55f, 0.835f)))
+        // 0.65: learned
+        assertNotNull(consider(template = vector(0.65f, 0.76f)))
+    }
+
+    @Test
+    fun learnedTemplatesGetTheRunningModelsId() {
+        assertEquals(TestData.MODEL, consider()!!.templates.last().model)
     }
 
     @Test
@@ -91,7 +104,7 @@ class TemplateLearnerTest {
 
     @Test
     fun learnsAtMostOncePerInterval() {
-        val learner = TemplateLearner(config)
+        val learner = TemplateLearner(config, TestData.MODEL)
         val first = consider(learner, now = 10_000)!!
         assertNull(consider(learner, s = first, d = decision(first), template = vector(0.8f, 0f, 0.6f), now = 11_000))
         assertNotNull(consider(learner, s = first, d = decision(first), template = vector(0.8f, 0f, 0.6f), now = 13_100))
@@ -99,7 +112,7 @@ class TemplateLearnerTest {
 
     @Test
     fun replacesTheOldestWhenFull() {
-        val learned = (1..config.learnMaxTemplates).map { FaceTemplate(axis(it), TemplateLearner.LEARNED) }
+        val learned = (1..config.learnMaxTemplates).map { FaceTemplate(axis(it), TemplateLearner.LEARNED, TestData.MODEL) }
         val full = anna.copy(templates = anna.templates + learned)
         val updated = consider(s = full, d = decision(full))!!
         val kept = updated.templates.filter { it.pose == TemplateLearner.LEARNED }

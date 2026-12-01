@@ -24,9 +24,11 @@ import com.jim.studentlens.students.Student
  * At most learnMaxTemplates learned templates per student; when full, the
  * oldest is replaced, so the app follows changes such as a new haircut.
  *
+ * Only templates of [modelId] (the running model) are compared or added.
+ *
  * Not thread-safe: use from the pipeline's frame thread only.
  */
-class TemplateLearner(private val config: RecognitionConfig) {
+class TemplateLearner(private val config: RecognitionConfig, private val modelId: String) {
 
     private val lastLearnedMs = mutableMapOf<String, Long>()
 
@@ -51,19 +53,20 @@ class TemplateLearner(private val config: RecognitionConfig) {
         if (last != null && nowMs - last < config.learnIntervalMs) return null
 
         val enrolled = student.templates.filter { it.pose != LEARNED }
-        val anchor = enrolled.maxOfOrNull { cosineSimilarity(template, it.embedding) } ?: return null
+        val anchor = enrolled.filter { it.model == modelId }
+            .maxOfOrNull { cosineSimilarity(template, it.embedding) } ?: return null
         if (anchor < config.learnAnchorMinScore) return null
 
         if (face.box.width() < config.minFaceSizePx) return null
         if (FaceQuality.sharpness(frame, face.box) < config.minSharpness) return null
 
-        val closest = student.templates.maxOf { cosineSimilarity(template, it.embedding) }
+        val closest = student.templates.filter { it.model == modelId }.maxOf { cosineSimilarity(template, it.embedding) }
         if (closest >= config.learnMaxSimilarity) return null
 
         lastLearnedMs[student.id] = nowMs
         val learned = student.templates.filter { it.pose == LEARNED }
         val kept = if (learned.size >= config.learnMaxTemplates) learned.drop(1) else learned
-        return student.copy(templates = enrolled + kept + FaceTemplate(template, LEARNED))
+        return student.copy(templates = enrolled + kept + FaceTemplate(template, LEARNED, modelId))
     }
 
     companion object {

@@ -35,7 +35,7 @@ class MultiFaceRecognizerTest {
         skip: (FaceResult) -> String? = { null },
     ): MultiFaceRecognizer.Result {
         now += 33
-        return process(faces.toList(), 1000, 1000, now, candidates, skip) { f ->
+        return process(faces.toList(), 1000, 1000, now, candidates, skip, TestData.MODEL) { f ->
             checkedIds += f.trackingId!!
             templates.getValue(f.trackingId!!)
         }

@@ -26,7 +26,8 @@ import java.util.Locale
  *
  * File format:
  * { "students": [ { "id", "name", "group", "year" (null for staff), "staff", "source",
- *                   "templates": [ { "pose", "embedding": [128 numbers] } ] } ] }
+ *                   "templates": [ { "pose", "model", "embedding": [128 numbers] } ] } ] }
+ * Templates saved before "model" existed get MobileFaceNetEmbedder.LEGACY_MODEL_ID.
  */
 class StudentStore(private val dir: File) {
 
@@ -162,6 +163,7 @@ class StudentStore(private val dir: File) {
             s.templates.forEach { t ->
                 put(JSONObject()
                     .put("pose", t.pose)
+                    .put("model", t.model)
                     .put("embedding", JSONArray().apply { t.embedding.forEach { put(it.toDouble()) } }))
             }
         })
@@ -179,7 +181,7 @@ class StudentStore(private val dir: File) {
                 val t = templates.getJSONObject(i)
                 val numbers = t.getJSONArray("embedding")
                 val embedding = FloatArray(numbers.length()) { j -> numbers.getDouble(j).toFloat() }
-                FaceTemplate(embedding, t.getString("pose"))
+                FaceTemplate(embedding, t.getString("pose"), t.optString("model", MobileFaceNetEmbedder.LEGACY_MODEL_ID))
                     .takeIf { embedding.size == MobileFaceNetEmbedder.EMBEDDING_SIZE && embedding.all { it.isFinite() } }
             } catch (e: Exception) {
                 null

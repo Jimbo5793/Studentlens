@@ -74,6 +74,19 @@ class MobileFaceNetEmbedder(context: Context) {
 
     companion object {
         const val MODEL_FILE = "mobile_facenet.tflite"
+
+        /**
+         * Names the templates this code produces: the model file plus how faces are
+         * prepared for it. Templates are only comparable when made the same way, so
+         * this changes whenever the model or the face preparation changes.
+         */
+        const val MODEL_ID = "mobilefacenet-v1"
+
+        /**
+         * Templates saved before the model id was stored. They were made by the
+         * first version (plain square crop), which is what MODEL_ID still is.
+         */
+        const val LEGACY_MODEL_ID = "mobilefacenet-v1"
         const val INPUT_SIZE = 112
         const val EMBEDDING_SIZE = 128
     }

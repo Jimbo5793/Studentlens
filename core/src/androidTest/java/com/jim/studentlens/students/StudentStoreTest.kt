@@ -2,6 +2,7 @@ package com.jim.studentlens.students
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.jim.studentlens.recognition.MobileFaceNetEmbedder
 import com.jim.studentlens.recognition.TestData.axis
 import com.jim.studentlens.recognition.TestData.student
 import org.json.JSONArray
@@ -151,6 +152,20 @@ class StudentStoreTest {
         dir.setWritable(false) // like a full or broken storage: nothing can be written
         assertFalse(store.add(student("1", "Anna", axis(0))))
         assertEquals(1, store.students.size) // still usable for this session
+    }
+
+    @Test
+    fun theModelOfEachTemplateIsSaved() {
+        StudentStore(dir).add(student("1", "Anna", axis(0), axis(1), model = "some-model-v7"))
+        assertEquals(listOf("some-model-v7", "some-model-v7"), StudentStore(dir).students.single().templates.map { it.model })
+    }
+
+    @Test
+    fun templatesFromBeforeTheModelWasSavedGetTheLegacyId() {
+        file.writeText("""{"students":[{"id":"1","name":"Anna","group":"100","year":2,"source":"CAMERA_PHOTO",
+            "templates":[{"pose":"PHOTO","embedding":${JSONArray(axis(0).map { it.toDouble() })}}]}]}""")
+        val template = StudentStore(dir).students.single().templates.single()
+        assertEquals(MobileFaceNetEmbedder.LEGACY_MODEL_ID, template.model)
     }
 
     @Test

@@ -19,6 +19,7 @@ import com.serenegiant.usb.UVCCamera
 import java.nio.ByteBuffer
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import kotlin.math.max
 
 /**
@@ -67,7 +68,13 @@ class GlassesUsbCamera(
         findCamera()?.let { select(it) }
     }
 
-    /** Call on the main thread. */
+    /** Stops the camera for good, including the processing thread. Call on the main thread. */
+    fun release() {
+        stop()
+        processExecutor.shutdown()
+    }
+
+    /** Stops the camera; [start] may be called again (e.g. when switching back to it). Call on the main thread. */
     fun stop() {
         val h = helper ?: return
         helper = null
@@ -161,12 +168,17 @@ class GlassesUsbCamera(
         val frame = CameraFrame(reused, SystemClock.elapsedRealtimeNanos())
 
         busy = true
-        processExecutor.execute {
-            try {
-                target(frame)
-            } finally {
-                busy = false
+        try {
+            processExecutor.execute {
+                try {
+                    target(frame)
+                } finally {
+                    busy = false
+                }
             }
+        } catch (e: RejectedExecutionException) {
+            // A last frame arriving while the app closes (release() has stopped the thread)
+            busy = false
         }
     }
 

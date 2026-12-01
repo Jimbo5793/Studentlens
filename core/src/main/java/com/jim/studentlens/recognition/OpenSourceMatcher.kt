@@ -19,6 +19,8 @@ import com.jim.studentlens.camera.CameraFrame
  */
 class OpenSourceMatcher(context: Context) : FaceMatcher {
 
+    override val modelId = MobileFaceNetEmbedder.MODEL_ID
+
     private val detector = FaceDetection.getClient(
         FaceDetectorOptions.Builder()
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)

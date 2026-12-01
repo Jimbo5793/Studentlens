@@ -47,8 +47,12 @@ data class RecognitionConfig(
     val learnMinScore: Float = 0.75f,
     /** …and beats the second-best student by at least this. */
     val learnMinMargin: Float = 0.25f,
-    /** The face must also match the student's own enrolment at least this well. */
-    val learnAnchorMinScore: Float = 0.5f,
+    /**
+     * The face must also match the student's own enrolment at least this well –
+     * as much as a face must resemble someone to get their name (matchThreshold),
+     * so a learned view never resembles the enrolment less than a recognised face.
+     */
+    val learnAnchorMinScore: Float = 0.6f,
     /** Skip faces this similar to a template the student already has (nothing new). */
     val learnMaxSimilarity: Float = 0.9f,
     /** Learn at most one template per student this often. */

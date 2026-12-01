@@ -2,12 +2,14 @@ package com.jim.studentlens.students
 
 /**
  * One enrolled face template: the 128 L2-normalised numbers from the model,
- * plus a label saying what it was made from (e.g. "PHOTO", "PHOTO_MIRRORED",
- * "STRAIGHT"). No image is ever stored.
+ * a label saying what it was made from (e.g. "PHOTO", "PHOTO_MIRRORED",
+ * "STRAIGHT"), and [model]: which model made it (FaceMatcher.modelId).
+ * Templates of different models can't be compared. No image is ever stored.
  */
 class FaceTemplate(
     val embedding: FloatArray,
     val pose: String,
+    val model: String,
 )
 
 /**

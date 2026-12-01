@@ -73,9 +73,10 @@ class PhoneCamera(
         }, ContextCompat.getMainExecutor(context))
     }
 
+    /** Stops both cameras for good and their processing threads (the app is closing). */
     override fun stop() {
         cameraProvider?.unbindAll()
-        glassesCamera.stop()
+        glassesCamera.release()
         analysisExecutor.shutdown()
         Log.i(TAG, "Camera stopped")
     }

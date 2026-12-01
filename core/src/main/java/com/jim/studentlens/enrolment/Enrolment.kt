@@ -8,8 +8,13 @@ import com.jim.studentlens.students.Student
 import com.jim.studentlens.students.StudentDetails
 import java.util.UUID
 
-/** Turns a face into a template; provided by the pipeline (backed by the FaceMatcher). */
-typealias TemplateMaker = (CameraFrame, FaceResult) -> FloatArray
+/**
+ * Turns a face into a template; provided by the pipeline (backed by the FaceMatcher).
+ * [modelId] is stored with every template it makes (FaceTemplate.model).
+ */
+class TemplateMaker(val modelId: String, private val make: (CameraFrame, FaceResult) -> FloatArray) {
+    operator fun invoke(frame: CameraFrame, face: FaceResult): FloatArray = make(frame, face)
+}
 
 /**
  * One enrolment in progress. Two kinds:

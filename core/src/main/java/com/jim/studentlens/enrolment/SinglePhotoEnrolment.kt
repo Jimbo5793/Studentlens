@@ -39,7 +39,10 @@ class SinglePhotoEnrolment(
         val face = faces[0]
         val original = makeTemplate(frame, face)
         val mirrored = makeTemplate(frame.mirrored(), face.mirrored(frame.width))
-        templates = listOf(FaceTemplate(original, "PHOTO"), FaceTemplate(mirrored, "PHOTO_MIRRORED"))
+        templates = listOf(
+            FaceTemplate(original, "PHOTO", makeTemplate.modelId),
+            FaceTemplate(mirrored, "PHOTO_MIRRORED", makeTemplate.modelId),
+        )
         return CaptureOutcome.Accepted("Photo accepted")
     }
 }

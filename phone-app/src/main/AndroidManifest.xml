@@ -12,7 +12,17 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
 
+    <!--
+      No backups: students.json and attendance.json hold names and face templates
+      (biometric data) and must never be copied to Google Drive or to another phone.
+      allowBackup covers Android 11 and older (with fullBackupContent as a second
+      guard); dataExtractionRules covers Android 12+, where allowBackup alone no
+      longer stops phone-to-phone transfer.
+    -->
     <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:label="@string/app_name"
         android:theme="@android:style/Theme.Material.NoActionBar">
 

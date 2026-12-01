@@ -87,7 +87,8 @@ class MultiFaceRecognizer(private var config: RecognitionConfig) {
 
     /**
      * [candidates]: the people faces may be. [skipReason] says why a face should
-     * not be checked this frame (null = check it). [makeTemplate] is the slow step.
+     * not be checked this frame (null = check it). [makeTemplate] is the slow step;
+     * [modelId] names the model it uses, so only templates of that model are compared.
      */
     fun process(
         faces: List<FaceResult>,
@@ -96,6 +97,7 @@ class MultiFaceRecognizer(private var config: RecognitionConfig) {
         nowMs: Long,
         candidates: List<Student>,
         skipReason: (FaceResult) -> String?,
+        modelId: String,
         makeTemplate: (FaceResult) -> FloatArray,
     ): Result {
         val seen = follow(faces, nowMs)
@@ -117,7 +119,7 @@ class MultiFaceRecognizer(private var config: RecognitionConfig) {
         val confirmations = mutableListOf<Confirmation>()
         for (track in toCheck) {
             val template = makeTemplate(track.face)
-            val decision = track.decider.decide(StudentRanker.rank(template, candidates))
+            val decision = track.decider.decide(StudentRanker.rank(template, candidates, modelId))
             track.lastCheckedMs = nowMs
             track.decision = decision
             val student = decision.student ?: continue

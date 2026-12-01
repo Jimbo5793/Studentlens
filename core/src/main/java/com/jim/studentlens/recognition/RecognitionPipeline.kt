@@ -9,6 +9,7 @@ import com.jim.studentlens.display.DebugInfo
 import com.jim.studentlens.display.Display
 import com.jim.studentlens.enrolment.CaptureOutcome
 import com.jim.studentlens.enrolment.Enrolment
+import com.jim.studentlens.enrolment.TemplateMaker
 import com.jim.studentlens.students.Student
 import kotlin.math.abs
 
@@ -27,6 +28,8 @@ import kotlin.math.abs
  *
  * The matcher is not thread-safe (TensorFlow Lite's Interpreter may only be
  * used by one thread at a time), so every use of it holds [matcherLock].
+ * [stop] closes it under the same lock and sets [stopped], so a frame that is
+ * still being processed finishes first, and nothing uses the matcher afterwards.
  */
 class RecognitionPipeline(
     private val camera: CameraSource,
@@ -75,8 +78,11 @@ class RecognitionPipeline(
     private var captureDeadlineMs = 0L
 
     private val matcherLock = Any()
+    /** Set by [stop] (under [matcherLock]); from then on frames and still images are ignored. */
+    private var stopped = false
     private val recognizer = MultiFaceRecognizer(config)
-    private val learner = TemplateLearner(config)
+    private val learner = TemplateLearner(config, matcher.modelId)
+    private val templateMaker = TemplateMaker(matcher.modelId, matcher::createTemplate)
     private var activeMode: RecognitionMode = RecognitionMode.Corridor
     private var shownStudentId: String? = null
 
@@ -84,9 +90,17 @@ class RecognitionPipeline(
         camera.start(::onFrame)
     }
 
+    /**
+     * Stops the camera, then closes the matcher. Waits for a frame that is being
+     * processed right now, so the model is never used after it was closed.
+     */
     fun stop() {
         camera.stop()
-        matcher.close()
+        synchronized(matcherLock) {
+            if (stopped) return
+            stopped = true
+            matcher.close()
+        }
     }
 
     /** Try the next frames (for up to config.captureWindowMs) as an enrolment capture. */
@@ -96,15 +110,18 @@ class RecognitionPipeline(
 
     /** Checks a still image (e.g. a gallery photo) for [target]. Blocking; call off the UI thread. */
     fun tryStillImage(frame: CameraFrame, target: Enrolment): CaptureOutcome = synchronized(matcherLock) {
+        if (stopped) return CaptureOutcome.Rejected("The app is closing")
         val faces = matcher.detectFaces(frame)
-        val outcome = target.tryCapture(frame, faces, matcher::createTemplate)
+        val outcome = target.tryCapture(frame, faces, templateMaker)
         Log.i(TAG, "Still image ${frame.width}x${frame.height}: faces=${faces.size} outcome=$outcome")
         outcome
     }
 
     private fun onFrame(frame: CameraFrame) {
         try {
-            synchronized(matcherLock) { processFrame(frame) }
+            synchronized(matcherLock) {
+                if (!stopped) processFrame(frame)
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Frame processing failed", e)
         }
@@ -138,6 +155,7 @@ class RecognitionPipeline(
                     else -> null
                 }
             },
+            modelId = matcher.modelId,
             makeTemplate = { face ->
                 val start = SystemClock.elapsedRealtime()
                 matcher.createTemplate(frame, face).also {
@@ -221,7 +239,7 @@ class RecognitionPipeline(
         val outcome = if (faces.size > 1 && primary == null) {
             CaptureOutcome.Rejected("Several faces in view – put the crosshair on the student's face")
         } else {
-            session.tryCapture(frame, if (faces.size > 1) listOfNotNull(primary) else faces, matcher::createTemplate)
+            session.tryCapture(frame, if (faces.size > 1) listOfNotNull(primary) else faces, templateMaker)
         }
         val timeIsUp = SystemClock.elapsedRealtime() >= captureDeadlineMs
         if (outcome is CaptureOutcome.Accepted || timeIsUp) {
