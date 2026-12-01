@@ -7,14 +7,15 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.View
-import com.jim.studentlens.recognition.FaceResult
+import android.graphics.Typeface
+import com.jim.studentlens.recognition.TrackedFace
 import kotlin.math.max
 
 /**
  * Transparent view that sits on top of the camera preview and draws a
- * rectangle around each detected face: thick bright green for the primary
- * face (the one closest to the crosshair, being recognised), thin dim green for the
- * others. The crosshair marks the image centre, which FILL_CENTER keeps at the
+ * rectangle around each detected face – thick bright green for the primary
+ * face (the one closest to the crosshair), thin dim green for the others –
+ * with the person's name above it once they are recognised (✓ when present). The crosshair marks the image centre, which FILL_CENTER keeps at the
  * centre of the view.
  *
  * Face boxes are in camera-frame pixels, but the preview is scaled to fill the
@@ -45,14 +46,22 @@ class FaceOverlayView(context: Context, attrs: AttributeSet?) : View(context, at
         isAntiAlias = true
     }
 
+    private val labelPaint = Paint().apply {
+        color = Color.rgb(0, 255, 102)
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+        isAntiAlias = true
+        setShadowLayer(4f, 0f, 0f, Color.BLACK) // readable on bright backgrounds
+    }
+
     var mirrored = false
 
-    private var faces: List<FaceResult> = emptyList()
-    private var primary: FaceResult? = null
+    private var faces: List<TrackedFace> = emptyList()
+    private var primary: TrackedFace? = null
     private var frameWidth = 1
     private var frameHeight = 1
 
-    fun setFaces(faces: List<FaceResult>, primary: FaceResult?, frameWidth: Int, frameHeight: Int) {
+    fun setFaces(faces: List<TrackedFace>, primary: TrackedFace?, frameWidth: Int, frameHeight: Int) {
         this.faces = faces
         this.primary = primary
         this.frameWidth = frameWidth
@@ -68,8 +77,9 @@ class FaceOverlayView(context: Context, attrs: AttributeSet?) : View(context, at
 
         Crosshair.draw(canvas, width / 2f, height / 2f, radius = width * 0.012f, paint = crosshairPaint)
 
-        for (face in faces) {
-            val b = face.box
+        labelPaint.textSize = width * 0.04f
+        for (tracked in faces) {
+            val b = tracked.face.box
             var left = b.left * scale + offsetX
             var right = b.right * scale + offsetX
             if (mirrored) {
@@ -78,7 +88,8 @@ class FaceOverlayView(context: Context, attrs: AttributeSet?) : View(context, at
                 left = mirroredLeft
             }
             val rect = RectF(left, b.top * scale + offsetY, right, b.bottom * scale + offsetY)
-            canvas.drawRect(rect, if (face === primary) primaryPaint else otherPaint)
+            canvas.drawRect(rect, if (tracked === primary) primaryPaint else otherPaint)
+            FaceLabel.draw(canvas, tracked, rect.left, rect.top, rect.right, labelPaint)
         }
     }
 }

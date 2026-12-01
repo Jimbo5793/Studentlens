@@ -1,6 +1,6 @@
 package com.jim.studentlens.display
 
-import com.jim.studentlens.recognition.FaceResult
+import com.jim.studentlens.recognition.TrackedFace
 import com.jim.studentlens.students.Student
 
 /**
@@ -15,12 +15,13 @@ import com.jim.studentlens.students.Student
  */
 interface Display {
     /**
-     * [primary] is the face chosen for recognition (or null if there is none).
+     * Every face in view with its name, if confirmed. [primary] is the face
+     * closest to the crosshair (or null if there is none).
      * [frameWidth]/[frameHeight] give the coordinate space of the boxes.
      */
-    fun showFaces(faces: List<FaceResult>, primary: FaceResult?, frameWidth: Int, frameHeight: Int)
+    fun showFaces(faces: List<TrackedFace>, primary: TrackedFace?, frameWidth: Int, frameHeight: Int)
 
-    /** Shows the info card for [student], or hides it when null. Called every frame. */
+    /** Shows the info card for the primary face's [student], or hides it when null. Called every frame. */
     fun showCard(student: Student?)
 
     /** Called every frame; the display decides whether debug info is visible. */

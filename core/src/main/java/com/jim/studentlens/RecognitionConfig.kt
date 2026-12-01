@@ -1,5 +1,7 @@
 package com.jim.studentlens
 
+import com.jim.studentlens.recognition.RecognitionMode
+
 /**
  * Every tunable number in one place, so nothing is hard-coded across the code.
  * Experiments only need changes here.
@@ -8,22 +10,34 @@ data class RecognitionConfig(
     // --- Recognition: when to show a name (all must hold, see IdentityDecider) ---
     /** Only try to match faces turned at most this far left/right (degrees). */
     val recognitionMaxYawDegrees: Float = 35f,
-    /** Best student's similarity must be at least this. */
+    /** Best student's similarity must be at least this (corridor mode: compared with everyone on the phone). */
     val matchThreshold: Float = 0.6f,
+    /**
+     * The same in class mode, where only the lecture's groups are compared, so
+     * there are far fewer people a face could be mistaken for. The margin and
+     * the consecutive frames stay the same: they are what separates look-alikes.
+     */
+    val classMatchThreshold: Float = 0.55f,
     /** Best minus second-best similarity must be at least this. */
     val minMargin: Float = 0.1f,
     /** The same student must win this many frames in a row. */
     val requiredConsecutiveFrames: Int = 5,
     /**
      * Once confirmed, a name stays on its face while the face is in view (see
-     * NameTracker). If the face is not detected for longer than this, it is gone.
+     * MultiFaceRecognizer). If the face is not detected for longer than this, it is gone.
      */
     val lostFaceGraceMs: Long = 500,
 
-    // --- Crosshair: which face is recognised (see FaceSelector) ---
+    // --- Several faces at once (see MultiFaceRecognizer) ---
+    /** Faces turned into templates per frame; the others wait their turn, so the frame rate stays up. */
+    val maxFacesPerFrame: Int = 2,
+    /** A named face is checked again this often, so a mix-up corrects itself. */
+    val recheckIntervalMs: Long = 1000,
+
+    // --- Crosshair: which face is checked first, gets the card and is enrolled (see FaceSelector) ---
     /**
-     * The face closest to the crosshair is recognised. The face already being
-     * followed stays chosen unless another is closer by more than this fraction
+     * The face closest to the crosshair is the "primary" face. The face already
+     * chosen stays chosen unless another is closer by more than this fraction
      * of its width (or the crosshair is on the other face), to avoid flicker.
      */
     val crosshairSwitchMargin: Float = 0.5f,
@@ -66,4 +80,10 @@ data class RecognitionConfig(
     val turnMaxDegrees: Float = 35f,
     val tiltMinDegrees: Float = 8f,
     val tiltMaxDegrees: Float = 30f,
-)
+) {
+    /** The settings for [mode]: class mode uses the lower class threshold. */
+    fun forMode(mode: RecognitionMode): RecognitionConfig = when (mode) {
+        is RecognitionMode.Class -> copy(matchThreshold = classMatchThreshold)
+        RecognitionMode.Corridor -> this
+    }
+}

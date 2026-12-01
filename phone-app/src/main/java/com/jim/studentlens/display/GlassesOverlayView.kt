@@ -7,12 +7,14 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.SystemClock
 import android.view.View
-import com.jim.studentlens.recognition.FaceResult
+import com.jim.studentlens.recognition.TrackedFace
 import kotlin.math.max
 
 /**
- * What the teacher sees in the glasses: face boxes, the crosshair, and the
- * student card below it. Black is see-through, so everything else is clear.
+ * What the teacher sees in the glasses: face boxes with names (✓ once marked
+ * present), the crosshair, the card of the face at the crosshair below it, and
+ * an optional status line at the top (e.g. the attendance count). Black is
+ * see-through, so everything else is clear.
  *
  * Camera-frame coordinates are mapped onto the display by scaling the frame to
  * fill it (like the phone preview), then applying [setAlignment]'s zoom and
@@ -59,8 +61,22 @@ class GlassesOverlayView(context: Context) : View(context) {
         isAntiAlias = true
     }
 
-    private var faces: List<FaceResult> = emptyList()
-    private var primary: FaceResult? = null
+    private val labelPaint = Paint().apply {
+        color = green
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+        isAntiAlias = true
+    }
+    private val statusPaint = Paint().apply {
+        color = green
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+        isAntiAlias = true
+    }
+
+    private var faces: List<TrackedFace> = emptyList()
+    private var primary: TrackedFace? = null
+    private var statusLine: String? = null
     private var frameWidth = 0
     private var frameHeight = 0
     private var facesTimeMs = 0L
@@ -76,7 +92,7 @@ class GlassesOverlayView(context: Context) : View(context) {
         setBackgroundColor(Color.BLACK)
     }
 
-    fun setFaces(faces: List<FaceResult>, primary: FaceResult?, frameWidth: Int, frameHeight: Int) {
+    fun setFaces(faces: List<TrackedFace>, primary: TrackedFace?, frameWidth: Int, frameHeight: Int) {
         this.faces = faces
         this.primary = primary
         this.frameWidth = frameWidth
@@ -91,6 +107,12 @@ class GlassesOverlayView(context: Context) : View(context) {
         this.zoom = zoom
         this.offsetX = offsetX
         this.offsetY = offsetY
+        invalidate()
+    }
+
+    /** Null hides the line. */
+    fun setStatusLine(text: String?) {
+        statusLine = text
         invalidate()
     }
 
@@ -118,18 +140,24 @@ class GlassesOverlayView(context: Context) : View(context) {
             crossY = frameHeight / 2f * scale + top
 
             if (SystemClock.elapsedRealtime() - facesTimeMs <= STALE_MS) {
-                for (face in faces) {
-                    val b = face.box
-                    canvas.drawRect(
-                        b.left * scale + left, b.top * scale + top,
-                        b.right * scale + left, b.bottom * scale + top,
-                        if (face === primary) primaryPaint else otherPaint,
-                    )
+                labelPaint.textSize = h * 0.05f
+                for (tracked in faces) {
+                    val b = tracked.face.box
+                    val l = b.left * scale + left
+                    val t = b.top * scale + top
+                    val r = b.right * scale + left
+                    canvas.drawRect(l, t, r, b.bottom * scale + top, if (tracked === primary) primaryPaint else otherPaint)
+                    FaceLabel.draw(canvas, tracked, l, t, r, labelPaint)
                 }
             }
         }
 
         Crosshair.draw(canvas, crossX, crossY, radius = h * 0.01f, paint = crosshairPaint)
+
+        statusLine?.let {
+            statusPaint.textSize = h * 0.05f
+            canvas.drawText(it, w / 2f, h * 0.08f, statusPaint)
+        }
 
         val name = cardName ?: return
         namePaint.textSize = h * 0.075f

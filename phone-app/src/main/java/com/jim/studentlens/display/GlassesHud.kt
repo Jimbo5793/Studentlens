@@ -7,7 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.WindowManager
-import com.jim.studentlens.recognition.FaceResult
+import com.jim.studentlens.recognition.TrackedFace
 import com.jim.studentlens.students.Student
 
 /**
@@ -15,7 +15,8 @@ import com.jim.studentlens.students.Student
  * external screen (USB-C video), so the card is drawn with Android's
  * Presentation API: a window on the second screen while the phone keeps its
  * own UI. Black is see-through in the glasses, so only what
- * [GlassesOverlayView] draws is visible: face boxes, the crosshair and the card.
+ * [GlassesOverlayView] draws is visible: face boxes with names, the crosshair,
+ * the card and, while attendance is taken, a counter.
  *
  * Follows plug/unplug by itself. No debug text, which would clutter the
  * teacher's view.
@@ -31,6 +32,7 @@ class GlassesHud(private val context: Context) : Display {
     private var cardName: String? = null
     private var cardDetails: String? = null
     private var alignment = floatArrayOf(1f, 0f, 0f)
+    private var statusLine: String? = null
 
     /** Told when the glasses' screen appears or goes. Called on the main thread. */
     var onConnectionChanged: ((connected: Boolean) -> Unit)? = null
@@ -54,7 +56,7 @@ class GlassesHud(private val context: Context) : Display {
         dismiss()
     }
 
-    override fun showFaces(faces: List<FaceResult>, primary: FaceResult?, frameWidth: Int, frameHeight: Int) {
+    override fun showFaces(faces: List<TrackedFace>, primary: TrackedFace?, frameWidth: Int, frameHeight: Int) {
         mainHandler.post { overlay?.setFaces(faces, primary, frameWidth, frameHeight) }
     }
 
@@ -70,6 +72,12 @@ class GlassesHud(private val context: Context) : Display {
     }
 
     override fun showDebug(info: DebugInfo) = Unit
+
+    /** A line at the top of the glasses, e.g. "ATTENDANCE 7/10"; null hides it. Call on the main thread. */
+    fun setStatusLine(text: String?) {
+        statusLine = text
+        overlay?.setStatusLine(text)
+    }
 
     /** See GlassesOverlayView.setAlignment. Call on the main thread. */
     fun setAlignment(zoom: Float, offsetX: Float, offsetY: Float) {
@@ -96,6 +104,7 @@ class GlassesHud(private val context: Context) : Display {
         val view = GlassesOverlayView(context).apply {
             setCard(cardName, cardDetails)
             setAlignment(alignment[0], alignment[1], alignment[2])
+            setStatusLine(statusLine)
         }
         val p = Presentation(context, target).apply {
             setContentView(view)

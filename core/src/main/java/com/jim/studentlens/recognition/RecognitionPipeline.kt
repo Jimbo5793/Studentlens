@@ -14,8 +14,9 @@ import kotlin.math.abs
 
 /**
  * The logic in the middle. For every camera frame:
- *   detect faces -> pick the face closest to the crosshair -> (if near-frontal) create its
- *   template -> rank enrolled students -> IdentityDecider -> show card or nothing
+ *   detect faces -> follow each face -> make templates for a few of them ->
+ *   compare with the [mode]'s people -> name each face once it is confirmed ->
+ *   mark attendance -> show boxes, names and the card
  *
  * It only knows the three interfaces, never the concrete classes, so the same
  * pipeline runs unchanged with the phone or glasses camera and any display.
@@ -33,9 +34,13 @@ class RecognitionPipeline(
     private val display: Display,
     private val config: RecognitionConfig,
 ) {
-    /** The enrolled students to recognise. Replaced (not modified) when the list changes. */
+    /** All enrolled people on the phone. Replaced (not modified) when the list changes. */
     @Volatile
     var students: List<Student> = emptyList()
+
+    /** Who faces are compared with; changing it removes every name shown. */
+    @Volatile
+    var mode: RecognitionMode = RecognitionMode.Corridor
 
     /** Set while a camera enrolment is in progress, null otherwise. Recognition pauses meanwhile. */
     @Volatile
@@ -55,6 +60,13 @@ class RecognitionPipeline(
     @Volatile
     var debugDetails = false
 
+    /**
+     * While attendance is being taken: called for every named face, returns
+     * whether that person is (now) marked present. Called on the camera thread.
+     */
+    @Volatile
+    var attendance: ((Student) -> Boolean)? = null
+
     /** Receives a student with a newly learned template, to be saved. Called on the camera thread. */
     var onTemplateLearned: ((Student) -> Unit)? = null
 
@@ -63,10 +75,9 @@ class RecognitionPipeline(
     private var captureDeadlineMs = 0L
 
     private val matcherLock = Any()
-    private val decider = IdentityDecider(config)
+    private val recognizer = MultiFaceRecognizer(config)
     private val learner = TemplateLearner(config)
-    private val nameTracker = NameTracker(config)
-    private var lastPrimaryTrackingId: Int? = null
+    private var activeMode: RecognitionMode = RecognitionMode.Corridor
     private var shownStudentId: String? = null
 
     fun start() {
@@ -105,70 +116,82 @@ class RecognitionPipeline(
         val faces = matcher.detectFaces(frame)
         val t1 = SystemClock.elapsedRealtime()
 
-        // Stick with the face whose name is shown, or else the one being confirmed
-        val preferred = nameTracker.followedTrackingId ?: lastPrimaryTrackingId
-        val primary = FaceSelector.pickPrimary(faces, frame.width, frame.height, config, preferred)
-        // A different face is now chosen: its 5-frame confirmation starts from zero
-        if (primary?.trackingId != lastPrimaryTrackingId) decider.noAttempt("switched face")
-        lastPrimaryTrackingId = primary?.trackingId
-        display.showFaces(faces, primary, frame.width, frame.height)
+        // A new mode compares with other people and another threshold: start over
+        val mode = this.mode
+        if (mode != activeMode) {
+            activeMode = mode
+            recognizer.reset(config.forMode(mode))
+        }
+        val enrolling = enrolment != null
+        if (enrolling) recognizer.clear()
 
-        // Stages 2 and 3: embedding and matching, only when it makes sense to try
-        var embeddingMs: Long? = null
-        var matchingMs: Long? = null
-        val decision = when {
-            primary == null -> decider.noAttempt("no face")
-            enrolment != null -> decider.noAttempt("enrolling")
-            !isNearFrontal(primary) -> decider.noAttempt("not frontal (turn %.0f°)".format(primary.yawDegrees))
-            else -> {
-                val template = matcher.createTemplate(frame, primary)
-                val t2 = SystemClock.elapsedRealtime()
-                val candidates = StudentRanker.rank(template, students)
-                val result = decider.decide(candidates)
-                val t3 = SystemClock.elapsedRealtime()
-                val shown = result.student
-                if (learning && shown != null) {
-                    learner.consider(shown, result, template, frame, primary, t3)?.let { onTemplateLearned?.invoke(it) }
+        // Stages 2 and 3: templates and matching, for a few faces per frame
+        var embeddingMs = 0L
+        var checked = 0
+        val result = recognizer.process(
+            faces, frame.width, frame.height, t1,
+            candidates = mode.candidates(students),
+            skipReason = { face ->
+                when {
+                    enrolling -> "enrolling"
+                    !isNearFrontal(face) -> "not frontal (turn %.0f°)".format(face.yawDegrees)
+                    else -> null
                 }
-                embeddingMs = t2 - t1
-                matchingMs = t3 - t2
-                result
+            },
+            makeTemplate = { face ->
+                val start = SystemClock.elapsedRealtime()
+                matcher.createTemplate(frame, face).also {
+                    embeddingMs += SystemClock.elapsedRealtime() - start
+                    checked++
+                }
+            },
+        )
+        val t2 = SystemClock.elapsedRealtime()
+
+        if (learning) {
+            for (c in result.confirmations) {
+                learner.consider(c.student, c.decision, c.template, frame, c.face, t2)?.let { onTemplateLearned?.invoke(it) }
             }
         }
 
-        // Stage 4: show the card (or nothing). A confirmed name stays while its face is in view.
-        val shownStudent = if (enrolment != null) nameTracker.clear()
-        else nameTracker.update(faces, primary, decision, SystemClock.elapsedRealtime())
-        val status = if (shownStudent != null && decision.student == null) "following (${decision.status})" else decision.status
-        display.showCard(shownStudent)
+        // Stage 4: attendance, then show boxes, names and the card
+        val mark = attendance
+        val shownFaces = if (mark == null) result.faces
+        else result.faces.map { if (it.student != null && mark(it.student)) it.copy(present = true) else it }
+        val primary = result.primary?.let { p -> shownFaces[result.faces.indexOfFirst { it === p }] }
+        display.showFaces(shownFaces, primary, frame.width, frame.height)
+        display.showCard(primary?.student)
         val totalMs = SystemClock.elapsedRealtime() - t0
-        logCardChange(shownStudent, decision, status, totalMs)
+        val status = primary?.status ?: "no face"
+        logCardChange(primary?.student, status, totalMs)
 
-        handleCapture(frame, faces, primary)
+        handleCapture(frame, faces, primary?.face)
 
+        val decision = result.primaryDecision
         display.showDebug(
             DebugInfo(
                 faceCount = faces.size,
-                yawDegrees = primary?.yawDegrees,
-                pitchDegrees = primary?.pitchDegrees,
-                sharpness = if (debugDetails) primary?.let { FaceQuality.sharpness(frame, it.box) } else null,
+                yawDegrees = primary?.face?.yawDegrees,
+                pitchDegrees = primary?.face?.pitchDegrees,
+                sharpness = if (debugDetails) primary?.let { FaceQuality.sharpness(frame, it.face.box) } else null,
                 status = status,
-                bestName = decision.best?.student?.details?.name,
-                bestScore = decision.best?.score,
-                secondBestScore = decision.secondBestScore,
-                margin = decision.margin,
+                bestName = decision?.best?.student?.details?.name,
+                bestScore = decision?.best?.score,
+                secondBestScore = decision?.secondBestScore,
+                margin = decision?.margin,
                 detectionMs = t1 - t0,
-                embeddingMs = embeddingMs,
-                matchingMs = matchingMs,
+                embeddingMs = if (checked > 0) embeddingMs else null,
+                matchingMs = if (checked > 0) t2 - t1 - embeddingMs else null,
                 totalMs = totalMs,
+                namedFaces = shownFaces.count { it.student != null },
+                checkedFaces = checked,
             )
         )
         if (debugDetails) Log.d(
             TAG,
-            "faces=${faces.size} status='$status' " +
-                "best=${decision.best?.let { "%s %.3f".format(it.student.details.name, it.score) } ?: "-"} " +
-                "second=${decision.secondBestScore?.let { "%.3f".format(it) } ?: "-"} " +
-                "detection=${t1 - t0}ms embedding=${embeddingMs ?: "-"}ms matching=${matchingMs ?: "-"}ms total=${totalMs}ms"
+            "faces=${faces.size} named=${shownFaces.count { it.student != null }} checked=$checked status='$status' " +
+                "best=${decision?.best?.let { "%s %.3f".format(it.student.details.name, it.score) } ?: "-"} " +
+                "detection=${t1 - t0}ms embedding=${embeddingMs}ms total=${totalMs}ms"
         )
     }
 
@@ -179,16 +202,12 @@ class RecognitionPipeline(
     }
 
     /** Logs only when the card appears, changes or disappears, so it is easy to find. */
-    private fun logCardChange(shown: Student?, decision: IdentityDecider.Decision, status: String, totalMs: Long) {
+    private fun logCardChange(shown: Student?, status: String, totalMs: Long) {
         val id = shown?.id
         if (id == shownStudentId) return
         shownStudentId = id
-        if (shown != null) {
-            Log.i(TAG, "CARD SHOWN: ${shown.details.name} score=%.3f margin=%.3f total=${totalMs}ms"
-                .format(decision.best?.score, decision.margin))
-        } else {
-            Log.i(TAG, "CARD HIDDEN: $status")
-        }
+        if (shown != null) Log.i(TAG, "CARD SHOWN: ${shown.details.name} total=${totalMs}ms")
+        else Log.i(TAG, "CARD HIDDEN: $status")
     }
 
     /**

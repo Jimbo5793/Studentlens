@@ -17,6 +17,11 @@ android {
         versionName = "0.1"
     }
 
+    // JVM tests may create Android classes such as Rect without running Android
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

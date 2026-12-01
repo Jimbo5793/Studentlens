@@ -1,6 +1,9 @@
 package com.jim.studentlens
 
+import android.graphics.Rect
 import com.jim.studentlens.display.DebugInfo
+import com.jim.studentlens.recognition.FaceResult
+import com.jim.studentlens.recognition.TrackedFace
 import com.jim.studentlens.students.EnrolmentSource
 import com.jim.studentlens.students.Student
 import com.jim.studentlens.students.StudentDetails
@@ -55,12 +58,16 @@ class RecognitionLogTest {
         assertTrue(lines[0], lines[0].contains("no face 40, not frontal 10"))
     }
 
+    private val ben = Student("2", StudentDetails("Ben", "IT-21", 2), EnrolmentSource.GALLERY_PHOTO, emptyList())
+    private fun named(vararg students: Student?) = students.map { TrackedFace(FaceResult(Rect()), it, "showing") }
+
     @Test
-    fun cardChangesAreWrittenOnce() {
-        log.showCard(anna)
-        log.showCard(anna)
-        log.showCard(null)
-        log.showCard(null)
-        assertEquals(listOf("CARD shown: Anna", "card hidden"), lines)
+    fun namesAreWrittenWhenTheyAppearAndGo() {
+        log.showFaces(named(anna, null), null, 640, 480)
+        log.showFaces(named(anna, null), null, 640, 480)
+        log.showFaces(named(anna, ben), null, 640, 480)
+        log.showFaces(named(ben), null, 640, 480)
+        log.showFaces(emptyList(), null, 640, 480)
+        assertEquals(listOf("NAMED: Anna", "NAMED: Ben", "name gone: Anna", "name gone: Ben"), lines)
     }
 }

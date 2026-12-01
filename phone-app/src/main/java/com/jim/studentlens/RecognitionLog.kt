@@ -3,13 +3,13 @@ package com.jim.studentlens
 import android.os.SystemClock
 import com.jim.studentlens.display.DebugInfo
 import com.jim.studentlens.display.Display
-import com.jim.studentlens.recognition.FaceResult
+import com.jim.studentlens.recognition.TrackedFace
 import com.jim.studentlens.students.Student
 
 /**
  * A "display" that writes recognition results to the diagnostics file, so a
  * test can be reviewed afterwards (Samsung's system log is overwritten within
- * minutes). Records every time the card appears or changes, plus a summary
+ * minutes). Records every time a name appears on or leaves a face, plus a summary
  * every [SUMMARY_MS]: frames, speed, why names were or weren't shown, and the
  * best-matching student's scores – e.g. to see why one face is slow to appear.
  *
@@ -24,7 +24,8 @@ class RecognitionLog(
     private val now: () -> Long = SystemClock::elapsedRealtime,
 ) : Display {
 
-    private var shownId: String? = null
+    /** Names currently on a face, by student id. */
+    private var named: Map<String, String> = emptyMap()
     private var windowStartMs = now()
     private var frames = 0
     private var totalMs = 0L
@@ -34,14 +35,18 @@ class RecognitionLog(
     /** Time covered by skipped summaries with no face in view. */
     private var idleMs = 0L
 
-    override fun showFaces(faces: List<FaceResult>, primary: FaceResult?, frameWidth: Int, frameHeight: Int) = Unit
-
     @Synchronized
-    override fun showCard(student: Student?) {
-        if (student?.id == shownId) return
-        shownId = student?.id
-        log(if (student != null) "CARD shown: ${student.details.name}" else "card hidden")
+    override fun showFaces(faces: List<TrackedFace>, primary: TrackedFace?, frameWidth: Int, frameHeight: Int) {
+        val now = faces.mapNotNull { it.student }.associate { it.id to it.details.name }
+        if (now.keys == named.keys) return
+        val added = now.filterKeys { it !in named }.values.sorted()
+        val gone = named.filterKeys { it !in now }.values.sorted()
+        if (added.isNotEmpty()) log("NAMED: ${added.joinToString()}")
+        if (gone.isNotEmpty()) log("name gone: ${gone.joinToString()}")
+        named = now
     }
+
+    override fun showCard(student: Student?) = Unit
 
     @Synchronized
     override fun showDebug(info: DebugInfo) {

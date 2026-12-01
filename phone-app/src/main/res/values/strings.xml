@@ -8,4 +8,6 @@
     <string name="capture">Capture</string>
     <string name="finish">Finish</string>
     <string name="cancel">Cancel</string>
+    <string name="mode">Mode</string>
+    <string name="attendance">Attendance</string>
 </resources>

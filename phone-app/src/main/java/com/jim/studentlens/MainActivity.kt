@@ -22,6 +22,7 @@ import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.jim.studentlens.attendance.AttendanceStore
 import com.jim.studentlens.camera.CameraFrame
 import com.jim.studentlens.camera.PhoneCamera
 import com.jim.studentlens.display.BothDisplays
@@ -48,6 +49,7 @@ import kotlin.concurrent.thread
  *  - decides which CameraSource, FaceMatcher and Display implementations are
  *    used (the only place in the app that does),
  *  - runs the phone UI: enrolment, student list, camera choice, settings,
+ *    mode and attendance (see ModeAndAttendance),
  *  - shows the student card on the Rokid glasses when they are plugged in
  *    (their screen is an external display, their camera a USB camera).
  */
@@ -61,6 +63,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var glassesHud: GlassesHud
     private lateinit var diagnostics: Diagnostics
     private lateinit var pipeline: RecognitionPipeline
+    private lateinit var attendanceStore: AttendanceStore
+    private lateinit var modes: ModeAndAttendance
     private var started = false
 
     /** Enrolment currently using the camera (single capture or multi-capture). */
@@ -132,6 +136,13 @@ class MainActivity : ComponentActivity() {
         pipeline.debugDetails = settings.debugOverlay
         pipeline.onTemplateLearned = { student -> runOnUiThread { saveLearned(student) } }
 
+        attendanceStore = AttendanceStore(filesDir)
+        attendanceStore.loadProblem?.let { showLoadProblem(it) }
+        modes = ModeAndAttendance(this, settings, store, attendanceStore, pipeline, glassesHud, diagnostics, findViewById(R.id.modeText))
+        modes.start()
+        findViewById<Button>(R.id.modeButton).setOnClickListener { modes.chooseMode() }
+        findViewById<Button>(R.id.attendanceButton).setOnClickListener { modes.attendanceMenu() }
+
         findViewById<Button>(R.id.enrolButton).setOnClickListener { chooseEnrolmentMethod() }
         findViewById<Button>(R.id.studentsButton).setOnClickListener { showStudentList() }
         findViewById<Button>(R.id.cameraButton).setOnClickListener { chooseCamera() }
@@ -154,6 +165,12 @@ class MainActivity : ComponentActivity() {
         if (!started && hasCameraPermission()) {
             onPermissionResult(true)
         }
+    }
+
+    // Attendance is written in the background; make sure it is all saved before the app may be closed
+    override fun onStop() {
+        super.onStop()
+        attendanceStore.flush()
     }
 
     override fun onDestroy() {
@@ -505,6 +522,7 @@ class MainActivity : ComponentActivity() {
             .setPositiveButton("Save") { _, _ ->
                 val saved = store.add(enrolment.toStudent())
                 pipeline.students = store.students
+                modes.refresh()
                 if (saved) Toast.makeText(this, "Saved ${d.name}", Toast.LENGTH_SHORT).show() else warnNotSaved()
                 Log.i(TAG, "Enrolled ${d.name} via $method with ${enrolment.templates.size} templates")
                 endCameraEnrolment()
@@ -540,6 +558,7 @@ class MainActivity : ComponentActivity() {
             .setPositiveButton("Delete") { _, _ ->
                 if (!store.delete(student.id)) warnNotSaved()
                 pipeline.students = store.students
+                modes.refresh()
             }
             .setNeutralButton("Forget learned only") { _, _ ->
                 if (!store.update(student.copy(templates = student.templates.filter { it.pose != TemplateLearner.LEARNED }))) warnNotSaved()
