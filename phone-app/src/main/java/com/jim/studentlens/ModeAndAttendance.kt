@@ -2,6 +2,8 @@ package com.jim.studentlens
 
 import android.app.AlertDialog
 import android.net.Uri
+import android.view.View
+import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -25,8 +27,9 @@ import java.util.Locale
  *    marked present (✓ in the glasses). Turning it off closes the list, so
  *    latecomers are not added. Lists can be corrected by hand and exported as CSV.
  *
- * The mode bar on the phone and the line at the top of the glasses show what is
- * going on. Create in onCreate (it registers the CSV "save as" screen).
+ * The chip at the top of the phone screen and the line at the top of the glasses
+ * show what is going on; the attendance button only appears in class mode.
+ * Create in onCreate (it registers the CSV "save as" screen).
  */
 class ModeAndAttendance(
     private val activity: ComponentActivity,
@@ -36,7 +39,8 @@ class ModeAndAttendance(
     private val pipeline: RecognitionPipeline,
     private val glassesHud: GlassesHud,
     private val diagnostics: Diagnostics,
-    private val modeText: TextView,
+    private val modeChip: TextView,
+    private val attendanceButton: Button,
 ) {
     private var exportSession: AttendanceSession? = null
 
@@ -56,18 +60,20 @@ class ModeAndAttendance(
         refresh()
     }
 
-    /** Updates the mode bar and the glasses' status line. Call on the main thread. */
+    /** Updates the mode chip, the attendance button and the glasses' status line. Call on the main thread. */
     fun refresh() {
         val mode = pipeline.mode
         val people = mode.candidates(students.students).size
         val session = attendance.active
-        modeText.text = buildString {
-            when (mode) {
-                RecognitionMode.Corridor -> append("CORRIDOR · everyone ($people)")
-                is RecognitionMode.Class -> append("CLASS · ${mode.groups.sorted().joinToString()} ($people)")
-            }
-            if (session != null) append("\nATTENDANCE ${session.presentCount}/${session.roster.size}")
+        modeChip.text = when (mode) {
+            RecognitionMode.Corridor -> "● CORRIDOR · everyone ($people) ▾"
+            is RecognitionMode.Class -> "● CLASS · ${mode.groups.sorted().joinToString()} " +
+                (if (session != null) "· ✓ ${session.presentCount}/${session.roster.size}" else "($people)") + " ▾"
         }
+        // Invisible rather than gone, so Enrol and Menu stay where they are
+        attendanceButton.visibility = if (mode is RecognitionMode.Class) View.VISIBLE else View.INVISIBLE
+        attendanceButton.isActivated = session != null
+        attendanceButton.text = session?.let { "● ${it.presentCount}/${it.roster.size}" } ?: "Attendance"
         glassesHud.setStatusLine(session?.let { "ATTENDANCE ${it.presentCount}/${it.roster.size}" })
     }
 
@@ -117,22 +123,13 @@ class ModeAndAttendance(
 
     // ---------- Attendance ----------
 
-    fun attendanceMenu() {
-        val session = attendance.active
-        if (session != null) {
-            AlertDialog.Builder(activity)
-                .setTitle("Attendance: ${session.presentCount} of ${session.roster.size} present")
-                .setItems(arrayOf("Show the list", "Stop taking attendance")) { _, which ->
-                    if (which == 0) showSession(session.id) else stopAttendance(showList = true)
-                }
-                .setNegativeButton("Close", null)
-                .show()
-            return
-        }
+    /** The attendance button: starts taking attendance, or – while it runs – offers the list and stopping. */
+    fun onAttendanceButton() {
+        val session = attendance.active ?: return startAttendance()
         AlertDialog.Builder(activity)
-            .setTitle("Attendance")
-            .setItems(arrayOf("Start taking attendance", "Past attendance lists")) { _, which ->
-                if (which == 0) startAttendance() else showSessions()
+            .setTitle("Attendance: ${session.presentCount} of ${session.roster.size} present")
+            .setItems(arrayOf("Show the list", "Stop taking attendance")) { _, which ->
+                if (which == 0) showSession(session.id) else stopAttendance(showList = true)
             }
             .setNegativeButton("Close", null)
             .show()

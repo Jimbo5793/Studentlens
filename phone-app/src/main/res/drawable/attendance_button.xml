@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Attendance button: green outline; filled green while attendance is on (state "activated") -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="#4000FF66">
+    <item>
+        <selector>
+            <item android:state_activated="true">
+                <shape android:shape="rectangle">
+                    <solid android:color="#00FF66" />
+                    <corners android:radius="999dp" />
+                </shape>
+            </item>
+            <item>
+                <shape android:shape="rectangle">
+                    <solid android:color="#99000000" />
+                    <stroke android:width="2dp" android:color="#00FF66" />
+                    <corners android:radius="999dp" />
+                </shape>
+            </item>
+        </selector>
+    </item>
+</ripple>

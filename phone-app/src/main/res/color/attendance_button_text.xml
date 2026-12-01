@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Black on the filled (attendance on) button, green otherwise -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:color="#000000" android:state_activated="true" />
+    <item android:color="#00FF66" />
+</selector>

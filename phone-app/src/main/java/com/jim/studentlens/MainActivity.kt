@@ -13,6 +13,7 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -138,16 +139,16 @@ class MainActivity : ComponentActivity() {
 
         attendanceStore = AttendanceStore(filesDir)
         attendanceStore.loadProblem?.let { showLoadProblem(it) }
-        modes = ModeAndAttendance(this, settings, store, attendanceStore, pipeline, glassesHud, diagnostics, findViewById(R.id.modeText))
+        val modeChip = findViewById<TextView>(R.id.modeChip)
+        val attendanceButton = findViewById<Button>(R.id.attendanceButton)
+        modes = ModeAndAttendance(this, settings, store, attendanceStore, pipeline, glassesHud, diagnostics, modeChip, attendanceButton)
         modes.start()
-        findViewById<Button>(R.id.modeButton).setOnClickListener { modes.chooseMode() }
-        findViewById<Button>(R.id.attendanceButton).setOnClickListener { modes.attendanceMenu() }
+        modeChip.setOnClickListener { modes.chooseMode() }
+        attendanceButton.setOnClickListener { modes.onAttendanceButton() }
 
         findViewById<Button>(R.id.enrolButton).setOnClickListener { chooseEnrolmentMethod() }
-        findViewById<Button>(R.id.studentsButton).setOnClickListener { showStudentList() }
-        findViewById<Button>(R.id.cameraButton).setOnClickListener { chooseCamera() }
+        findViewById<Button>(R.id.menuButton).setOnClickListener { showMenu(it) }
         findViewById<Button>(R.id.enrolCameraButton).setOnClickListener { chooseCamera() }
-        findViewById<Button>(R.id.settingsButton).setOnClickListener { showSettings() }
         findViewById<Button>(R.id.cancelButton).setOnClickListener { endCameraEnrolment() }
         captureButton.setOnClickListener { capture() }
         finishButton.setOnClickListener { cameraEnrolment?.let { confirmEnrolment(it) } }
@@ -191,9 +192,23 @@ class MainActivity : ComponentActivity() {
             started = true
             statusText.visibility = View.GONE
             mainBar.visibility = View.VISIBLE
+            findViewById<View>(R.id.modeChip).visibility = View.VISIBLE
             pipeline.start()
         } else if (!granted) {
             statusText.visibility = View.VISIBLE
+        }
+    }
+
+    // ---------- Menu ----------
+
+    /** Everything that isn't needed during a lecture lives here, to keep the screen clear. */
+    private fun showMenu(anchor: View) {
+        PopupMenu(this, anchor).apply {
+            menu.add("Students").setOnMenuItemClickListener { showStudentList(); true }
+            menu.add("Camera").setOnMenuItemClickListener { chooseCamera(); true }
+            menu.add("Attendance lists").setOnMenuItemClickListener { modes.showSessions(); true }
+            menu.add("Settings").setOnMenuItemClickListener { showSettings(); true }
+            show()
         }
     }
 

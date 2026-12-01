@@ -1,10 +1,23 @@
 <resources>
-    <!-- Buttons in the bottom bar: one line, narrow padding, so four fit side by side on a phone -->
-    <style name="BarButton" parent="@android:style/Widget.Material.Button">
+    <!-- Plain green text buttons on the dark bottom bar -->
+    <style name="BarTextButton" parent="@android:style/Widget.Material.Button.Borderless">
         <item name="android:maxLines">1</item>
-        <item name="android:minWidth">0dp</item>
-        <item name="android:paddingStart">4dp</item>
-        <item name="android:paddingEnd">4dp</item>
-        <item name="android:textSize">13sp</item>
+        <item name="android:textColor">#00FF66</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:fontFamily">monospace</item>
+    </style>
+
+    <!-- The large button in the middle of the bar; filled green while attendance is being taken -->
+    <style name="AttendanceButton" parent="@android:style/Widget.Material.Button.Borderless">
+        <item name="android:background">@drawable/attendance_button</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:paddingStart">20dp</item>
+        <item name="android:paddingEnd">20dp</item>
+        <item name="android:textColor">@color/attendance_button_text</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:fontFamily">monospace</item>
     </style>
 </resources>
