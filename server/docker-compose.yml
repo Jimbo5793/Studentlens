@@ -1,0 +1,59 @@
+# StudentLens server: database + API, and optionally a Cloudflare tunnel that gives
+# the API a public HTTPS address the phone can reach.
+#
+#   docker compose up -d --build                    # database + API on http://localhost:8080
+#   docker compose --profile tunnel up -d --build   # + public HTTPS address (see README)
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: studentlens
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: studentlens
+    # Only reachable from this computer (e.g. to look inside with a database tool)
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U studentlens -d studentlens"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      ConnectionStrings__Default: Host=db;Port=5432;Database=studentlens;Username=studentlens;Password=${POSTGRES_PASSWORD}
+      Database__AutoMigrate: "true"
+      Jwt__Key: ${JWT_KEY:?Set JWT_KEY in .env (at least 32 characters)}
+      Admin__Username: ${ADMIN_USERNAME:-admin}
+      Admin__Password: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env (at least 10 characters)}
+    # Plain HTTP, only reachable from this computer; the tunnel adds HTTPS for the phone
+    ports:
+      - "127.0.0.1:${API_PORT:-8080}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Cloudflare "quick tunnel": no account needed. The HTTPS address is printed in
+  # its log and changes every time the tunnel restarts.
+  tunnel:
+    image: cloudflare/cloudflared:2025.11.1
+    profiles: [tunnel]
+    restart: unless-stopped
+    # http2 (TCP 443) instead of QUIC (UDP), and Cloudflare's own DNS: both get through
+    # VPNs and networks that block UDP or don't answer the tunnel's DNS lookups
+    command: tunnel --no-autoupdate --protocol http2 --edge region1.v2.argotunnel.com:7844 --url http://api:8080
+    dns:
+      - 1.1.1.1
+      - 1.0.0.1
+    depends_on:
+      - api
+
+volumes:
+  db-data:

@@ -50,6 +50,7 @@ Builds on the Releases page are signed with a development key. If a different bu
 | `core` | Recognition logic: detection, templates, matching rules, face following, learning, enrolment checks, student storage |
 | `phone-app` | The app: screens, phone cameras, the glasses' USB camera and display, settings, diagnostics |
 | `glasses-app` | Placeholder for glasses that run their own Android; not used with the Rokid glasses |
+| `server` | Central database and API: teacher logins, groups, enrolled people and their templates (see [server/README.md](server/README.md)) |
 
 ## Requirements
 
