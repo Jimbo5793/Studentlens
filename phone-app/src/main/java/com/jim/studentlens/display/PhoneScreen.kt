@@ -4,6 +4,7 @@ import android.view.View
 import android.widget.TextView
 import com.jim.studentlens.recognition.TrackedFace
 import com.jim.studentlens.students.Student
+import java.util.Locale
 
 /**
  * Display for the phone: face boxes with names on the overlay view, a green
@@ -66,5 +67,5 @@ class PhoneScreen(
         append("detect ${i.detectionMs} · embed ${i.embeddingMs.fmt("%d")} · match ${i.matchingMs.fmt("%d")} · total ${i.totalMs} ms")
     }
 
-    private fun Any?.fmt(pattern: String): String = this?.let { pattern.format(it) } ?: "–"
+    private fun Any?.fmt(pattern: String): String = this?.let { pattern.format(Locale.US, it) } ?: "–"
 }

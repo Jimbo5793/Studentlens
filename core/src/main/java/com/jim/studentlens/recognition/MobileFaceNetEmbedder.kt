@@ -16,11 +16,16 @@ import kotlin.math.sqrt
  *
  * Model facts, checked by inspecting mobile_facenet.tflite itself:
  *  - Two inputs, "img1" and "img2", each float32 [1, 3, 112, 112].
+ *    (Qualcomm exported it for comparing two faces in one run.)
  *    Layout is channels-first (NCHW): all red values, then green, then blue.
  *    Value range 0..1, i.e. pixel / 255. Colour order: RGB.
  *  - One output "embeddings", float32 [2, 128]: row 0 belongs to img1,
- *    row 1 to img2. Row 0 does not depend on img2, so we feed the same face
- *    to both inputs and read row 0.
+ *    row 1 to img2; each row depends only on its own input, so we feed the
+ *    same face to both inputs and read row 0.
+ *  - The output does not change when the face is mirrored left-right (measured:
+ *    similarity 1.000000 for a picture and its mirror image, but 0.95 for the same
+ *    picture shifted by 10 px). The model already combines each face with its mirror
+ *    image, so a separate "flip test" or a mirrored enrolment template adds nothing.
  *  - The output is NOT normalised (length ~17), so we L2-normalise it here.
  *    After that, cosine similarity is just the dot product of two templates.
  */
@@ -76,15 +81,16 @@ class MobileFaceNetEmbedder(context: Context) {
         const val MODEL_FILE = "mobile_facenet.tflite"
 
         /**
-         * Names the templates this code produces: the model file plus how faces are
-         * prepared for it. Templates are only comparable when made the same way, so
-         * this changes whenever the model or the face preparation changes.
+         * Names the templates the app makes: the model file plus how faces are
+         * prepared for it (FacePreparation.CURRENT: aligned to 5 landmarks).
+         * Templates are only comparable when made the same way, so this changes
+         * whenever the model or the face preparation changes.
          */
-        const val MODEL_ID = "mobilefacenet-v1"
+        const val MODEL_ID = "mobilefacenet-aligned-v1"
 
         /**
-         * Templates saved before the model id was stored. They were made by the
-         * first version (plain square crop), which is what MODEL_ID still is.
+         * Templates of version 0.1 (levelled square crop), including
+         * all templates saved before the model id was stored.
          */
         const val LEGACY_MODEL_ID = "mobilefacenet-v1"
         const val INPUT_SIZE = 112

@@ -98,7 +98,7 @@ class Diagnostics(private val context: Context) {
             add("camera list failed: $e")
         }
         for (u in usbManager.deviceList.values) {
-            add("usb ${"%04x:%04x".format(u.vendorId, u.productId)} '${u.manufacturerName}' '${u.productName}' " +
+            add("usb ${"%04x:%04x".format(Locale.US, u.vendorId, u.productId)} '${u.manufacturerName}' '${u.productName}' " +
                 "class=${u.deviceClass} interfaces=${(0 until u.interfaceCount).map { u.getInterface(it).interfaceClass }}")
         }
     }

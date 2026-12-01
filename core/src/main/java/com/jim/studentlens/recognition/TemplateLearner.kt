@@ -71,6 +71,6 @@ class TemplateLearner(private val config: RecognitionConfig, private val modelId
 
     companion object {
         /** FaceTemplate.pose of templates added by learning. */
-        const val LEARNED = "LEARNED"
+        const val LEARNED = Student.LEARNED_POSE
     }
 }

@@ -12,6 +12,9 @@ import android.graphics.Rect
  *
  * [trackingId] stays the same for the same face across consecutive frames
  * (null if the matcher does not track faces).
+ *
+ * [landmarks]: eyes, nose and mouth corners in frame pixels, used to align the
+ * face (null if the detector didn't find all five).
  */
 data class FaceResult(
     val box: Rect,
@@ -19,6 +22,7 @@ data class FaceResult(
     val pitchDegrees: Float? = null,
     val rollDegrees: Float? = null,
     val trackingId: Int? = null,
+    val landmarks: FaceLandmarks? = null,
 ) {
     /** Where this face is in the left-right flipped frame (see CameraFrame.mirrored). */
     fun mirrored(frameWidth: Int) = FaceResult(
@@ -27,5 +31,6 @@ data class FaceResult(
         pitchDegrees = pitchDegrees,
         rollDegrees = rollDegrees?.let { -it },
         trackingId = trackingId,
+        landmarks = landmarks?.mirrored(frameWidth),
     )
 }

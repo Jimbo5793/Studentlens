@@ -2,8 +2,8 @@ package com.jim.studentlens.students
 
 /**
  * One enrolled face template: the 128 L2-normalised numbers from the model,
- * a label saying what it was made from (e.g. "PHOTO", "PHOTO_MIRRORED",
- * "STRAIGHT"), and [model]: which model made it (FaceMatcher.modelId).
+ * a label saying what it was made from (e.g. "PHOTO", "STRAIGHT", "LEARNED";
+ * older files also have "PHOTO_MIRRORED"), and [model]: which model made it (FaceMatcher.modelId).
  * Templates of different models can't be compared. No image is ever stored.
  */
 class FaceTemplate(
@@ -43,4 +43,17 @@ data class Student(
     val details: StudentDetails,
     val source: EnrolmentSource,
     val templates: List<FaceTemplate>,
-)
+) {
+    /**
+     * True when none of the student's ENROLMENT templates (photo, poses – not
+     * learned views) was made by [modelId]: then they can't be recognised by the
+     * running model and need enrolling again. Their old templates are kept.
+     */
+    fun needsReEnrolment(modelId: String): Boolean =
+        templates.none { it.model == modelId && it.pose != LEARNED_POSE }
+
+    companion object {
+        /** FaceTemplate.pose of templates added while recognising (TemplateLearner). */
+        const val LEARNED_POSE = "LEARNED"
+    }
+}

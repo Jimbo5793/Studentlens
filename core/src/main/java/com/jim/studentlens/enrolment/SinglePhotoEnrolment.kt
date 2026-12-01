@@ -14,9 +14,9 @@ import com.jim.studentlens.students.StudentDetails
  * Checks: one face, big enough, sharp, roughly frontal. Not required: face
  * fully inside the image, because ID photos are often cropped tightly.
  *
- * Two templates are stored: the photo and its left-right mirror image. The
- * mirror acts as a second, slightly different view of the face, which helps
- * when the student is seen turned a little to the other side.
+ * One template is stored. (Version 0.1 also stored the photo's mirror image as
+ * a second template; the model gives a mirrored face the same template, so that
+ * only duplicated it – see MobileFaceNetEmbedder.)
  */
 class SinglePhotoEnrolment(
     override val details: StudentDetails,
@@ -36,13 +36,7 @@ class SinglePhotoEnrolment(
             ?: checks.notFrontalProblem(faces[0])
         if (problem != null) return CaptureOutcome.Rejected(problem)
 
-        val face = faces[0]
-        val original = makeTemplate(frame, face)
-        val mirrored = makeTemplate(frame.mirrored(), face.mirrored(frame.width))
-        templates = listOf(
-            FaceTemplate(original, "PHOTO", makeTemplate.modelId),
-            FaceTemplate(mirrored, "PHOTO_MIRRORED", makeTemplate.modelId),
-        )
+        templates = listOf(FaceTemplate(makeTemplate(frame, faces[0]), "PHOTO", makeTemplate.modelId))
         return CaptureOutcome.Accepted("Photo accepted")
     }
 }

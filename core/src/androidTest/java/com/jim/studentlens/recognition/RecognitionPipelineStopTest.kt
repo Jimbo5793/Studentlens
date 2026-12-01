@@ -40,7 +40,7 @@ class RecognitionPipelineStopTest {
         @Volatile var usedAfterClose = false
 
         override val modelId = "test-model"
-        override fun detectFaces(frame: CameraFrame): List<FaceResult> {
+        override fun detectFaces(frame: CameraFrame, photo: Boolean): List<FaceResult> {
             if (closed) usedAfterClose = true
             detections++
             entered.countDown()

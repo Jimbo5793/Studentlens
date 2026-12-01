@@ -15,7 +15,7 @@ data class CameraFrame(
     val width: Int get() = bitmap.width
     val height: Int get() = bitmap.height
 
-    /** The same frame flipped left-right (used for the mirrored enrolment template). */
+    /** The same frame flipped left-right (the accuracy check compares a mirrored enrolment template). */
     fun mirrored(): CameraFrame {
         val flip = Matrix().apply { preScale(-1f, 1f) }
         return CameraFrame(Bitmap.createBitmap(bitmap, 0, 0, width, height, flip, false), timestampNanos)

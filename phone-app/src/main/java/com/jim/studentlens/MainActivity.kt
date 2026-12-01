@@ -42,6 +42,7 @@ import com.jim.studentlens.students.EnrolmentSource
 import com.jim.studentlens.students.Student
 import com.jim.studentlens.students.StudentDetails
 import com.jim.studentlens.students.StudentStore
+import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
@@ -66,12 +67,15 @@ class MainActivity : ComponentActivity() {
     private lateinit var pipeline: RecognitionPipeline
     private lateinit var attendanceStore: AttendanceStore
     private lateinit var modes: ModeAndAttendance
+    private lateinit var accuracy: AccuracyCheck
     private var started = false
 
     /** Enrolment currently using the camera (single capture or multi-capture). */
     private var cameraEnrolment: Enrolment? = null
     /** Details typed in before the gallery picker was opened. */
     private var galleryDetails: StudentDetails? = null
+    /** Set while an existing student is being enrolled again (new templates, same id and details). */
+    private var reEnrolling: Student? = null
 
     private lateinit var statusText: TextView
     private lateinit var mainBar: View
@@ -136,6 +140,7 @@ class MainActivity : ComponentActivity() {
         pipeline.learning = settings.learnFaces
         pipeline.debugDetails = settings.debugOverlay
         pipeline.onTemplateLearned = { student -> runOnUiThread { saveLearned(student) } }
+        showStudentsNeedingReEnrolment()
 
         attendanceStore = AttendanceStore(filesDir)
         attendanceStore.loadProblem?.let { showLoadProblem(it) }
@@ -144,6 +149,9 @@ class MainActivity : ComponentActivity() {
         modes = ModeAndAttendance(this, settings, store, attendanceStore, pipeline, glassesHud, diagnostics, modeChip, attendanceButton)
         modes.start()
         modeChip.setOnClickListener { modes.chooseMode() }
+        accuracy = AccuracyCheck(this, store, pipeline, diagnostics)
+        // Accuracy measurement started over USB (see AccuracyCheck)
+        intent.getStringExtra(AccuracyCheck.INTENT_EXTRA)?.let { which -> statusText.post { accuracy.runFromIntent(which) } }
         attendanceButton.setOnClickListener { modes.onAttendanceButton() }
 
         findViewById<Button>(R.id.enrolButton).setOnClickListener { chooseEnrolmentMethod() }
@@ -208,6 +216,7 @@ class MainActivity : ComponentActivity() {
             menu.add("Camera").setOnMenuItemClickListener { chooseCamera(); true }
             menu.add("Attendance lists").setOnMenuItemClickListener { modes.showSessions(); true }
             menu.add("Settings").setOnMenuItemClickListener { showSettings(); true }
+            menu.add("Accuracy check").setOnMenuItemClickListener { accuracy.showMenu(); true }
             show()
         }
     }
@@ -279,7 +288,7 @@ class MainActivity : ComponentActivity() {
             settings.glassesOffsetX = x.coerceIn(-0.5f, 0.5f)
             settings.glassesOffsetY = y.coerceIn(-0.5f, 0.5f)
             glassesHud.setAlignment(settings.glassesZoom, settings.glassesOffsetX, settings.glassesOffsetY)
-            values.text = "Size %.2f×   right %+.0f%%   down %+.0f%%".format(
+            values.text = "Size %.2f×   right %+.0f%%   down %+.0f%%".format(Locale.US,
                 settings.glassesZoom, settings.glassesOffsetX * 100, settings.glassesOffsetY * 100)
         }
         fun nudge(dZoom: Float = 1f, dx: Float = 0f, dy: Float = 0f) =
@@ -323,13 +332,25 @@ class MainActivity : ComponentActivity() {
 
     /** Step 1: where does the face come from? */
     private fun chooseEnrolmentMethod() {
+        reEnrolling = null
+        chooseMethod("Enrol student") { onDetails -> askForDetails(onDetails) }
+    }
+
+    /** Enrols [student] again – new templates; id, name, group and year stay the same. */
+    private fun startReEnrolment(student: Student) {
+        reEnrolling = student
+        chooseMethod("Re-enrol ${student.details.name}") { onDetails -> onDetails(student.details) }
+    }
+
+    /** Step 1: where does the face come from? [details] supplies name, group and year. */
+    private fun chooseMethod(title: String, details: ((StudentDetails) -> Unit) -> Unit) {
         val methods = mutableListOf("Pick a photo from the gallery", "Take one photo with the camera")
         if (settings.multiCaptureEnrolment) methods += "Multi-capture (5 poses)"
 
         AlertDialog.Builder(this)
-            .setTitle("Enrol student")
+            .setTitle(title)
             .setItems(methods.toTypedArray()) { _, index ->
-                askForDetails { details ->
+                details { details ->
                     when (index) {
                         0 -> {
                             galleryDetails = details
@@ -509,6 +530,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun endCameraEnrolment() {
+        reEnrolling = null
         cameraEnrolment = null
         pipeline.enrolment = null
         enrolPanel.visibility = View.GONE
@@ -527,22 +549,30 @@ class MainActivity : ComponentActivity() {
         val templates = if (enrolment is MultiCaptureEnrolment) {
             "Captures: ${enrolment.templates.size}"
         } else {
-            "Captures: 1 (stored as ${enrolment.templates.size} templates: photo + mirror image)"
+            "Captures: 1"
         }
 
+        val existing = reEnrolling
         AlertDialog.Builder(this)
-            .setTitle("Save this student?")
+            .setTitle(if (existing != null) "Replace ${d.name}'s face templates?" else "Save this student?")
             .setMessage("Name: ${d.name}\nGroup: ${d.group}\n${if (d.isStaff) "Staff" else "Year: ${d.year}"}\nMethod: $method\n$templates")
             .setCancelable(false)
             .setPositiveButton("Save") { _, _ ->
-                val saved = store.add(enrolment.toStudent())
+                // Re-enrolment replaces all templates (old-model ones are no use any more) but keeps the
+                // student's id, so attendance records still point to them
+                val saved = if (existing != null) store.update(existing.copy(source = enrolment.source, templates = enrolment.templates))
+                else store.add(enrolment.toStudent())
+                reEnrolling = null
                 pipeline.students = store.students
                 modes.refresh()
                 if (saved) Toast.makeText(this, "Saved ${d.name}", Toast.LENGTH_SHORT).show() else warnNotSaved()
                 Log.i(TAG, "Enrolled ${d.name} via $method with ${enrolment.templates.size} templates")
                 endCameraEnrolment()
             }
-            .setNegativeButton("Discard") { _, _ -> endCameraEnrolment() }
+            .setNegativeButton("Discard") { _, _ ->
+                reEnrolling = null
+                endCameraEnrolment()
+            }
             .show()
     }
 
@@ -556,12 +586,31 @@ class MainActivity : ComponentActivity() {
         }
         val rows = students.map {
             val learned = it.templates.count { t -> t.pose == TemplateLearner.LEARNED }
-            "${it.details.name} – ${it.details.groupAndRole} " +
+            (if (it.needsReEnrolment(pipeline.modelId)) "⚠ NEEDS RE-ENROLLING · " else "") +
+                "${it.details.name} – ${it.details.groupAndRole} " +
                 "(${it.source.name.lowercase().replace('_', ' ')}, ${it.templates.size - learned} enrolled + $learned learned templates)"
         }
         AlertDialog.Builder(this)
             .setTitle("Enrolled students (tap one for options)")
-            .setItems(rows.toTypedArray()) { _, index -> confirmDelete(students[index]) }
+            .setItems(rows.toTypedArray()) { _, index -> studentOptions(students[index]) }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun studentOptions(student: Student) {
+        AlertDialog.Builder(this)
+            .setTitle(student.details.name)
+            .setItems(arrayOf("Re-enrol (new face photo)", "Forget learned views", "Delete")) { _, which ->
+                when (which) {
+                    0 -> startReEnrolment(student)
+                    1 -> {
+                        if (!store.update(student.copy(templates = student.templates.filter { it.pose != TemplateLearner.LEARNED }))) warnNotSaved()
+                        pipeline.students = store.students
+                        Toast.makeText(this, "Learned templates of ${student.details.name} removed", Toast.LENGTH_SHORT).show()
+                    }
+                    2 -> confirmDelete(student)
+                }
+            }
             .setNegativeButton("Close", null)
             .show()
     }
@@ -575,12 +624,28 @@ class MainActivity : ComponentActivity() {
                 pipeline.students = store.students
                 modes.refresh()
             }
-            .setNeutralButton("Forget learned only") { _, _ ->
-                if (!store.update(student.copy(templates = student.templates.filter { it.pose != TemplateLearner.LEARNED }))) warnNotSaved()
-                pipeline.students = store.students
-                Toast.makeText(this, "Learned templates of ${student.details.name} removed", Toast.LENGTH_SHORT).show()
-            }
             .setNegativeButton("Keep", null)
+            .show()
+    }
+
+    /**
+     * After the face model changed (see MobileFaceNetEmbedder.MODEL_ID), students
+     * enrolled with the old one can't be recognised until they are enrolled again.
+     * Says who; nothing is deleted.
+     */
+    private fun showStudentsNeedingReEnrolment() {
+        val outdated = store.students.filter { it.needsReEnrolment(pipeline.modelId) }
+        if (outdated.isEmpty()) return
+        diagnostics.log("${outdated.size} students need re-enrolling: ${outdated.joinToString { it.details.name }}")
+        AlertDialog.Builder(this)
+            .setTitle("${outdated.size} students need re-enrolling")
+            .setMessage(
+                "Face recognition was improved, and these students were enrolled with the old version, " +
+                    "so they won't be recognised until they are enrolled again:\n\n" +
+                    outdated.joinToString("\n") { "• ${it.details.name} (${it.details.groupAndRole})" } +
+                    "\n\nNothing was deleted. Open Menu → Students, tap a name and choose Re-enrol."
+            )
+            .setPositiveButton("OK", null)
             .show()
     }
 

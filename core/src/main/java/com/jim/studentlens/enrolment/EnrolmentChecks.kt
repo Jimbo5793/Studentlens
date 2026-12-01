@@ -4,6 +4,7 @@ import com.jim.studentlens.RecognitionConfig
 import com.jim.studentlens.camera.CameraFrame
 import com.jim.studentlens.recognition.FaceQuality
 import com.jim.studentlens.recognition.FaceResult
+import java.util.Locale
 import kotlin.math.abs
 
 /**
@@ -27,7 +28,7 @@ class EnrolmentChecks(private val config: RecognitionConfig) {
 
         val sharpness = FaceQuality.sharpness(frame, box)
         if (sharpness < config.minSharpness) {
-            return "Too blurry (sharpness %.0f, need %.0f)".format(sharpness, config.minSharpness)
+            return "Too blurry (sharpness %.0f, need %.0f)".format(Locale.US, sharpness, config.minSharpness)
         }
         return null
     }
@@ -39,7 +40,7 @@ class EnrolmentChecks(private val config: RecognitionConfig) {
         val max = config.enrolFrontalMaxDegrees
         if (abs(yaw) > max || abs(pitch) > max) {
             return "Face must look roughly straight at the camera (turn %.0f°, tilt %.0f°, allowed ±%.0f°)"
-                .format(yaw, pitch, max)
+                .format(Locale.US, yaw, pitch, max)
         }
         return null
     }

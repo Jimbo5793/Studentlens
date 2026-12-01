@@ -7,6 +7,7 @@ import com.jim.studentlens.recognition.cosineSimilarity
 import com.jim.studentlens.students.EnrolmentSource
 import com.jim.studentlens.students.FaceTemplate
 import com.jim.studentlens.students.StudentDetails
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.sign
 
@@ -48,7 +49,7 @@ class MultiCaptureEnrolment(
             val similarity = cosineSimilarity(first.embedding, embedding)
             if (similarity < config.sameStudentMinSimilarity) {
                 return CaptureOutcome.Rejected(
-                    "Doesn't look like the same person as capture 1 (similarity %.2f)".format(similarity)
+                    "Doesn't look like the same person as capture 1 (similarity %.2f)".format(Locale.US, similarity)
                 )
             }
         }
@@ -62,7 +63,7 @@ class MultiCaptureEnrolment(
     private fun checkPose(step: PoseStep, face: FaceResult): String? {
         val yaw = face.yawDegrees ?: return null
         val pitch = face.pitchDegrees ?: return null
-        val angles = "(turn %.0f°, tilt %.0f°)".format(yaw, pitch)
+        val angles = "(turn %.0f°, tilt %.0f°)".format(Locale.US, yaw, pitch)
 
         return when (step) {
             PoseStep.STRAIGHT -> checks.notFrontalProblem(face)

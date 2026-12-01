@@ -32,3 +32,22 @@ class StudentDetailsTest {
         assertEquals("9725003  ·  Staff", StudentDetails("Denis", "9725003", null, isStaff = true).groupAndRole)
     }
 }
+
+class ReEnrolmentTest {
+
+    private fun student(vararg templates: Pair<String, String>) = Student(
+        "1", StudentDetails("Anna", "1", 1), EnrolmentSource.GALLERY_PHOTO,
+        templates.map { (pose, model) -> FaceTemplate(FloatArray(128), pose, model) },
+    )
+
+    @Test
+    fun onlyOldModelTemplatesMeanReEnrolment() {
+        assertTrue(student("PHOTO" to "old", "PHOTO_MIRRORED" to "old").needsReEnrolment("new"))
+        assertFalse(student("PHOTO" to "old", "PHOTO" to "new").needsReEnrolment("new"))
+    }
+
+    @Test
+    fun learnedViewsAloneAreNotAnEnrolment() {
+        assertTrue(student("PHOTO" to "old", Student.LEARNED_POSE to "new").needsReEnrolment("new"))
+    }
+}

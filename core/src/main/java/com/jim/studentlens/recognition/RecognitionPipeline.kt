@@ -11,6 +11,7 @@ import com.jim.studentlens.enrolment.CaptureOutcome
 import com.jim.studentlens.enrolment.Enrolment
 import com.jim.studentlens.enrolment.TemplateMaker
 import com.jim.studentlens.students.Student
+import java.util.Locale
 import kotlin.math.abs
 
 /**
@@ -37,6 +38,9 @@ class RecognitionPipeline(
     private val display: Display,
     private val config: RecognitionConfig,
 ) {
+    /** Which model the templates are made with (see FaceTemplate.model). */
+    val modelId: String get() = matcher.modelId
+
     /** All enrolled people on the phone. Replaced (not modified) when the list changes. */
     @Volatile
     var students: List<Student> = emptyList()
@@ -69,6 +73,13 @@ class RecognitionPipeline(
      */
     @Volatile
     var attendance: ((Student) -> Boolean)? = null
+
+    /**
+     * For the live accuracy check: receives every template made of the face at the
+     * crosshair (not every frame – faces take turns). Called on the camera thread.
+     */
+    @Volatile
+    var onPrimaryTemplate: ((FloatArray) -> Unit)? = null
 
     /** Receives a student with a newly learned template, to be saved. Called on the camera thread. */
     var onTemplateLearned: ((Student) -> Unit)? = null
@@ -111,7 +122,7 @@ class RecognitionPipeline(
     /** Checks a still image (e.g. a gallery photo) for [target]. Blocking; call off the UI thread. */
     fun tryStillImage(frame: CameraFrame, target: Enrolment): CaptureOutcome = synchronized(matcherLock) {
         if (stopped) return CaptureOutcome.Rejected("The app is closing")
-        val faces = matcher.detectFaces(frame)
+        val faces = matcher.detectFaces(frame, photo = true)
         val outcome = target.tryCapture(frame, faces, templateMaker)
         Log.i(TAG, "Still image ${frame.width}x${frame.height}: faces=${faces.size} outcome=$outcome")
         outcome
@@ -145,13 +156,14 @@ class RecognitionPipeline(
         // Stages 2 and 3: templates and matching, for a few faces per frame
         var embeddingMs = 0L
         var checked = 0
+        val made = HashMap<FaceResult, FloatArray>()
         val result = recognizer.process(
             faces, frame.width, frame.height, t1,
             candidates = mode.candidates(students),
             skipReason = { face ->
                 when {
                     enrolling -> "enrolling"
-                    !isNearFrontal(face) -> "not frontal (turn %.0f°)".format(face.yawDegrees)
+                    !isNearFrontal(face) -> "not frontal (turn %.0f°)".format(Locale.US, face.yawDegrees)
                     else -> null
                 }
             },
@@ -161,10 +173,12 @@ class RecognitionPipeline(
                 matcher.createTemplate(frame, face).also {
                     embeddingMs += SystemClock.elapsedRealtime() - start
                     checked++
+                    made[face] = it
                 }
             },
         )
         val t2 = SystemClock.elapsedRealtime()
+        result.primary?.let { p -> made[p.face]?.let { onPrimaryTemplate?.invoke(it) } }
 
         if (learning) {
             for (c in result.confirmations) {
@@ -208,7 +222,7 @@ class RecognitionPipeline(
         if (debugDetails) Log.d(
             TAG,
             "faces=${faces.size} named=${shownFaces.count { it.student != null }} checked=$checked status='$status' " +
-                "best=${decision?.best?.let { "%s %.3f".format(it.student.details.name, it.score) } ?: "-"} " +
+                "best=${decision?.best?.let { "%s %.3f".format(Locale.US, it.student.details.name, it.score) } ?: "-"} " +
                 "detection=${t1 - t0}ms embedding=${embeddingMs}ms total=${totalMs}ms"
         )
     }

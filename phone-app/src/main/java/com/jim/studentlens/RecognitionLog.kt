@@ -5,6 +5,7 @@ import com.jim.studentlens.display.DebugInfo
 import com.jim.studentlens.display.Display
 import com.jim.studentlens.recognition.TrackedFace
 import com.jim.studentlens.students.Student
+import java.util.Locale
 
 /**
  * A "display" that writes recognition results to the diagnostics file, so a
@@ -73,7 +74,7 @@ class RecognitionLog(
         } else {
             val idleText = if (idleMs > 0) "after ${formatDuration(idleMs)} with no faces | " else ""
             val statusText = statuses.entries.sortedByDescending { it.value }.joinToString { "${it.key} ${it.value}" }
-            val scoreText = scores.entries.joinToString { (n, s) -> "%s avg %.2f max %.2f (%d)".format(n, s[1] / s[0], s[2], s[0].toInt()) }
+            val scoreText = scores.entries.joinToString { (n, s) -> "%s avg %.2f max %.2f (%d)".format(Locale.US, n, s[1] / s[0], s[2], s[0].toInt()) }
             log("${idleText}last ${windowMs / 1000}s: $frames frames, avg ${totalMs / frames} ms | $statusText | best: ${scoreText.ifEmpty { "-" }}")
             idleMs = 0
         }
