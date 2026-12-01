@@ -22,12 +22,15 @@ database tables are created and an admin account is made from `ADMIN_USERNAME` /
 
 ### Reaching it from the phone
 
-- **Over the USB cable** (always works): `adb reverse tcp:8080 tcp:8080`, then the phone
-  uses `http://127.0.0.1:8080`. Fine for a prototype: the teacher downloads groups
-  before the lecture, and recognition works offline after that.
-- **Over the internet**: `docker compose --profile tunnel up -d` starts a Cloudflare
-  quick tunnel and prints a public HTTPS address in `docker compose logs tunnel`. The
-  address changes on every restart. Some VPNs block tunnel connections; then use the cable.
+- **Over the internet (ngrok)**: put `NGROK_AUTHTOKEN` and `NGROK_DOMAIN` (the free fixed
+  domain from dashboard.ngrok.com → Domains) in `.env`, then
+  `docker compose --profile ngrok up -d --build`. The API is then at
+  `https://<NGROK_DOMAIN>` from anywhere, over HTTPS, as long as this computer is on.
+- **Cloudflare quick tunnel** (no account): `docker compose --profile tunnel up -d`; the
+  address is printed in `docker compose logs tunnel` and changes on every restart. Some
+  VPNs block Cloudflare tunnels.
+- **Over the USB cable**: `adb reverse tcp:8080 tcp:8080`, then the phone uses
+  `http://127.0.0.1:8080`.
 
 ## Teacher accounts
 
@@ -72,9 +75,9 @@ because face templates are sensitive personal data.
 - Passwords are stored as salted hashes (ASP.NET Core Identity's PBKDF2 hasher).
 - Tokens are signed (HMAC-SHA256) and also recorded in the database, so logging out
   cancels them at once.
-- Login attempts are rate-limited.
+- Login attempts are rate-limited per visitor (the address the tunnel passes on).
 - Database and API listen only on this computer; outside access is through HTTPS
-  (Cloudflare tunnel) or the USB cable.
+  (ngrok or Cloudflare tunnel) or the USB cable.
 
 Left for a production deployment: university single sign-on instead of passwords,
 role-based limits on who may download which groups, encryption of templates at rest,

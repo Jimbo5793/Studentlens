@@ -34,14 +34,12 @@ builder.Services.ConfigureOptions<ConfigureJwtBearer>();
 builder.Services.AddAuthorization();
 
 // Slows down password guessing: a few login attempts per minute from one address.
-// Behind the Cloudflare tunnel every request comes from the tunnel, so the visitor's
-// address is taken from the CF-Connecting-IP header that Cloudflare adds.
 var loginsPerMinute = builder.Configuration.GetValue("RateLimit:LoginsPerMinute", 10);
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     o.AddPolicy(Program.LoginRateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
-        ctx.Request.Headers["CF-Connecting-IP"].FirstOrDefault() ?? ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        Program.VisitorAddress(ctx),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = loginsPerMinute, Window = TimeSpan.FromMinutes(1) }));
 });
 
@@ -72,4 +70,16 @@ app.Run();
 public partial class Program
 {
     public const string LoginRateLimit = "login";
+
+    /// <summary>
+    /// The visitor's address. Behind a tunnel (ngrok, Cloudflare) every request comes from
+    /// the tunnel, which appends the real address to X-Forwarded-For; only that last entry
+    /// is trusted, since anything before it could be made up by the visitor. The API only
+    /// listens on this computer, so requests from outside always come through a tunnel.
+    /// </summary>
+    internal static string VisitorAddress(HttpContext ctx) =>
+        ctx.Request.Headers["X-Forwarded-For"].ToString()
+            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).LastOrDefault()
+        ?? ctx.Connection.RemoteIpAddress?.ToString()
+        ?? "unknown";
 }

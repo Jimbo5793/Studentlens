@@ -111,4 +111,24 @@ public class RateLimitTests(LowRateLimitFixture server) : IClassFixture<LowRateL
         var blocked = await client.PostAsJsonAsync("/auth/login", new LoginRequest("admin", ServerFixture.AdminPassword));
         Assert.Equal(HttpStatusCode.TooManyRequests, blocked.StatusCode);
     }
+
+    [Fact]
+    public async Task EachVisitorBehindTheTunnelHasTheirOwnLimit()
+    {
+        async Task<HttpStatusCode> Attempt(string forwardedFor)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, "/auth/login")
+            {
+                Content = JsonContent.Create(new LoginRequest("admin", "wrong")),
+            };
+            request.Headers.Add("X-Forwarded-For", forwardedFor);
+            return (await server.Anonymous().SendAsync(request)).StatusCode;
+        }
+
+        for (var i = 0; i < 3; i++) await Attempt("203.0.113.1");
+        Assert.Equal(HttpStatusCode.TooManyRequests, await Attempt("203.0.113.1"));
+        Assert.Equal(HttpStatusCode.Unauthorized, await Attempt("203.0.113.2"));
+        // A made-up address in front doesn't help: the tunnel's (last) entry counts
+        Assert.Equal(HttpStatusCode.TooManyRequests, await Attempt("198.51.100.7, 203.0.113.1"));
+    }
 }
