@@ -45,4 +45,7 @@ dependencies {
     // The Rokid glasses' USB camera: Samsung does not offer it through the camera
     // system, and it needs isochronous USB transfers, so libusb/libuvc read it.
     implementation("com.herohan:UVCAndroid:1.0.13")
+
+    // Plain JVM tests (src/test) for code that needs no Android, e.g. the log files
+    testImplementation("junit:junit:4.13.2")
 }

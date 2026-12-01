@@ -2,6 +2,9 @@ package com.jim.studentlens.recognition
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.Rect
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
@@ -28,19 +31,20 @@ class OpenSourceMatcher(context: Context) : FaceMatcher {
 
     private val embedder = MobileFaceNetEmbedder(context)
 
+    /** The shrunk copy for detection, reused while the frame size stays the same. */
+    private var small: Bitmap? = null
+    private val smallPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+
     /**
      * Large frames (the glasses camera, gallery photos) are shrunk to at most
      * [DETECT_MAX_WIDTH] wide for detection – finding faces needs far less
      * detail than recognising them, and this roughly halves detection time.
      * Boxes are scaled back, so templates are still cut from the full image.
+     * The shrunk copy is drawn into one reused bitmap rather than a new one per frame.
      */
     override fun detectFaces(frame: CameraFrame): List<FaceResult> {
         val scale = if (frame.width > DETECT_MAX_WIDTH) DETECT_MAX_WIDTH.toFloat() / frame.width else 1f
-        val bitmap = if (scale < 1f) {
-            Bitmap.createScaledBitmap(frame.bitmap, DETECT_MAX_WIDTH, (frame.height * scale).toInt(), true)
-        } else {
-            frame.bitmap
-        }
+        val bitmap = if (scale < 1f) shrink(frame.bitmap, scale) else frame.bitmap
         val image = InputImage.fromBitmap(bitmap, 0) // bitmap is already upright
         // ML Kit is asynchronous; we are on the camera's background thread, so we
         // simply wait for the answer. This keeps the pipeline easy to follow.
@@ -55,6 +59,15 @@ class OpenSourceMatcher(context: Context) : FaceMatcher {
                 trackingId = it.trackingId,
             )
         }
+    }
+
+    private fun shrink(source: Bitmap, scale: Float): Bitmap {
+        val w = DETECT_MAX_WIDTH
+        val h = (source.height * scale).toInt()
+        val target = small?.takeIf { it.width == w && it.height == h }
+            ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { small = it }
+        Canvas(target).drawBitmap(source, Matrix().apply { setScale(scale, scale) }, smallPaint)
+        return target
     }
 
     override fun createTemplate(frame: CameraFrame, face: FaceResult): FloatArray {

@@ -82,12 +82,14 @@ class GlassesHud(private val context: Context) : Display {
         val current = presentation
         if (current != null && current.display.displayId == external?.displayId) return
 
+        val wasConnected = current != null
         dismiss()
         if (external != null) {
             Log.i(TAG, "Glasses display connected: ${external.name} ${external.mode.physicalWidth}x${external.mode.physicalHeight}")
             show(external)
         }
-        onConnectionChanged?.invoke(presentation != null)
+        // Only real changes, so starting without glasses doesn't report "disconnected"
+        if (isConnected != wasConnected) onConnectionChanged?.invoke(isConnected)
     }
 
     private fun show(target: android.view.Display) {

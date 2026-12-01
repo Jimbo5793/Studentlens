@@ -18,10 +18,15 @@ import java.util.Locale
  * whenever any of them changes. Written to logcat and to a file, because while
  * the glasses are plugged in the phone cannot be connected to a computer:
  *   adb pull /sdcard/Android/data/com.jim.studentlens/files/diagnostics.log
+ *   adb pull /sdcard/Android/data/com.jim.studentlens/files/diagnostics.1.log  (the older part)
+ *
+ * The file is capped (see RotatingLogFile), and a snapshot identical to the
+ * previous one is written as a single line, so the log stays small.
  */
 class Diagnostics(private val context: Context) {
 
-    private val file = File(context.getExternalFilesDir(null), "diagnostics.log")
+    private val file = RotatingLogFile(File(context.getExternalFilesDir(null), "diagnostics.log"))
+    private var lastSnapshot: List<String> = emptyList()
     private val handler = Handler(Looper.getMainLooper())
     private val displayManager = context.getSystemService(DisplayManager::class.java)
     private val cameraManager = context.getSystemService(CameraManager::class.java)
@@ -39,7 +44,7 @@ class Diagnostics(private val context: Context) {
     }
 
     fun start() {
-        log("===== app started =====")
+        log("===== app started ${DATE.format(Date())} =====")
         snapshot("start")
         displayManager.registerDisplayListener(displayListener, handler)
         cameraManager.registerAvailabilityCallback(cameraCallback, handler)
@@ -50,21 +55,32 @@ class Diagnostics(private val context: Context) {
         cameraManager.unregisterAvailabilityCallback(cameraCallback)
     }
 
-    /** Anything else worth recording, e.g. from the camera code. */
+    /** Anything else worth recording, e.g. from the camera code. Any thread (TIME is not thread-safe, hence synchronized). */
+    @Synchronized
     fun log(message: String) {
         Log.i(TAG, "[diag] $message")
         try {
-            file.appendText("${TIME.format(Date())} $message\n")
+            file.append("${TIME.format(Date())} $message")
         } catch (e: Exception) {
             Log.w(TAG, "Could not write diagnostics file", e)
         }
     }
 
     fun snapshot(reason: String) {
+        val lines = describeDevices()
+        if (lines == lastSnapshot) {
+            log("--- snapshot: $reason (unchanged) ---")
+            return
+        }
+        lastSnapshot = lines
         log("--- snapshot: $reason ---")
+        lines.forEach(::log)
+    }
+
+    private fun describeDevices(): List<String> = buildList {
         for (d in displayManager.displays) {
             val presentation = displayManager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION).any { it.displayId == d.displayId }
-            log("display ${d.displayId} '${d.name}' ${d.mode.physicalWidth}x${d.mode.physicalHeight} " +
+            add("display ${d.displayId} '${d.name}' ${d.mode.physicalWidth}x${d.mode.physicalHeight} " +
                 "@${d.mode.refreshRate}Hz flags=0x${Integer.toHexString(d.flags)} presentation=$presentation")
         }
         try {
@@ -76,13 +92,13 @@ class Diagnostics(private val context: Context) {
                     CameraCharacteristics.LENS_FACING_EXTERNAL -> "EXTERNAL"
                     else -> "?"
                 }
-                log("camera $id facing=$facing orientation=${c.get(CameraCharacteristics.SENSOR_ORIENTATION)}")
+                add("camera $id facing=$facing orientation=${c.get(CameraCharacteristics.SENSOR_ORIENTATION)}")
             }
         } catch (e: Exception) {
-            log("camera list failed: $e")
+            add("camera list failed: $e")
         }
         for (u in usbManager.deviceList.values) {
-            log("usb ${"%04x:%04x".format(u.vendorId, u.productId)} '${u.manufacturerName}' '${u.productName}' " +
+            add("usb ${"%04x:%04x".format(u.vendorId, u.productId)} '${u.manufacturerName}' '${u.productName}' " +
                 "class=${u.deviceClass} interfaces=${(0 until u.interfaceCount).map { u.getInterface(it).interfaceClass }}")
         }
     }
@@ -90,5 +106,6 @@ class Diagnostics(private val context: Context) {
     private companion object {
         const val TAG = "StudentLens"
         val TIME = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+        val DATE = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     }
 }

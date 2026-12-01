@@ -14,6 +14,9 @@ android {
 
     defaultConfig {
         minSdk = 26
+        // Tests in src/androidTest run on a phone (they need real Android classes such as
+        // Rect and Bitmap). They install as a separate test app, so the real app's data is untouched.
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     compileOptions {
@@ -31,4 +34,8 @@ dependencies {
 
     // TensorFlow Lite runtime (standalone, CPU) to run MobileFaceNet
     implementation("org.tensorflow:tensorflow-lite:2.17.0")
+
+    androidTestImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

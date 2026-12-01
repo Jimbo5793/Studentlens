@@ -48,6 +48,13 @@ class RecognitionPipeline(
     @Volatile
     var learning = true
 
+    /**
+     * When false (debug overlay off), work that only the debug overlay needs is
+     * skipped every frame: measuring sharpness and the per-frame system log line.
+     */
+    @Volatile
+    var debugDetails = false
+
     /** Receives a student with a newly learned template, to be saved. Called on the camera thread. */
     var onTemplateLearned: ((Student) -> Unit)? = null
 
@@ -144,7 +151,7 @@ class RecognitionPipeline(
                 faceCount = faces.size,
                 yawDegrees = primary?.yawDegrees,
                 pitchDegrees = primary?.pitchDegrees,
-                sharpness = primary?.let { FaceQuality.sharpness(frame, it.box) },
+                sharpness = if (debugDetails) primary?.let { FaceQuality.sharpness(frame, it.box) } else null,
                 status = status,
                 bestName = decision.best?.student?.details?.name,
                 bestScore = decision.best?.score,
@@ -156,7 +163,7 @@ class RecognitionPipeline(
                 totalMs = totalMs,
             )
         )
-        Log.d(
+        if (debugDetails) Log.d(
             TAG,
             "faces=${faces.size} status='$status' " +
                 "best=${decision.best?.let { "%s %.3f".format(it.student.details.name, it.score) } ?: "-"} " +

@@ -57,6 +57,11 @@ Builds on the Releases page are signed with a development key. If a different bu
 - For glasses mode: Rokid AR glasses connected by USB-C, with Samsung DeX turned off so the glasses act as a second screen.
 - Android Studio to build (`./gradlew :phone-app:assembleDebug`).
 
+## Tests
+
+- `./gradlew :core:connectedDebugAndroidTest` – runs on a connected phone: when a name is shown, how it follows a face, which face the crosshair picks, learning, and the student file (including damaged files). Runs as a separate test app; the real app's students are not touched.
+- `./gradlew :phone-app:testDebugUnitTest` – runs on the computer: the diagnostics log's size limit and summaries.
+
 ## Built with
 
 - [ML Kit Face Detection](https://developers.google.com/ml-kit/vision/face-detection) – face detection and tracking

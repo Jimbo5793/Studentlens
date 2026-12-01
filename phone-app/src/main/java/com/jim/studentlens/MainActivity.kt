@@ -100,6 +100,7 @@ class MainActivity : ComponentActivity() {
         diagnostics = Diagnostics(this)
         diagnostics.start()
         store = StudentStore(this)
+        store.loadProblem?.let { showLoadProblem(it) }
         camera = PhoneCamera(this, this, findViewById<PreviewView>(R.id.previewView), findViewById(R.id.glassesPreview))
         screen = PhoneScreen(
             overlay = findViewById<FaceOverlayView>(R.id.faceOverlay),
@@ -122,11 +123,12 @@ class MainActivity : ComponentActivity() {
         glassesHud.start()
 
         pipeline = RecognitionPipeline(
-            camera, OpenSourceMatcher(this), BothDisplays(screen, glassesHud, RecognitionLog(diagnostics)), config,
+            camera, OpenSourceMatcher(this), BothDisplays(screen, glassesHud, RecognitionLog(diagnostics::log)), config,
         )
         pipeline.students = store.students
         pipeline.onCaptureOutcome = { outcome -> runOnUiThread { onCaptureOutcome(outcome) } }
         pipeline.learning = settings.learnFaces
+        pipeline.debugDetails = settings.debugOverlay
         pipeline.onTemplateLearned = { student -> runOnUiThread { saveLearned(student) } }
 
         findViewById<Button>(R.id.enrolButton).setOnClickListener { chooseEnrolmentMethod() }
@@ -215,6 +217,7 @@ class MainActivity : ComponentActivity() {
                     0 -> {
                         settings.debugOverlay = isChecked
                         screen.setDebugEnabled(isChecked)
+                        pipeline.debugDetails = isChecked
                     }
                     1 -> settings.multiCaptureEnrolment = isChecked
                     2 -> {
@@ -337,15 +340,26 @@ class MainActivity : ComponentActivity() {
             .setNegativeButton("Cancel", null)
             .create()
 
+        // A name that is already enrolled needs a second tap on Continue (two students may share a name)
+        var allowedDuplicate: String? = null
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val name = nameInput.text.toString().trim()
+                val name = nameInput.text.toString().trim().replace(Regex("\\s+"), " ")
                 val group = groupInput.text.toString().trim()
                 val year = yearInput.text.toString().toIntOrNull()
+                val existing = store.findByName(name)
                 when {
                     name.isEmpty() -> nameInput.error = "Required"
                     group.isEmpty() -> groupInput.error = "Required"
                     year == null || year !in 1..10 -> yearInput.error = "Enter a year from 1 to 10"
+                    existing != null && existing.details.group.equals(group, ignoreCase = true) ->
+                        nameInput.error = "${existing.details.name} (${existing.details.group}) is already enrolled. " +
+                            "Delete them in Students first to enrol again."
+                    existing != null && StudentStore.normaliseName(name) != allowedDuplicate -> {
+                        allowedDuplicate = StudentStore.normaliseName(name)
+                        nameInput.error = "A student with this name is already enrolled " +
+                            "(${existing.details.group}, year ${existing.details.year}). Tap Continue again to enrol anyway."
+                    }
                     else -> {
                         dialog.dismiss()
                         onDone(StudentDetails(name, group, year))
@@ -472,9 +486,9 @@ class MainActivity : ComponentActivity() {
             .setMessage("Name: ${d.name}\nGroup: ${d.group}\nYear: ${d.year}\nMethod: $method\n$templates")
             .setCancelable(false)
             .setPositiveButton("Save") { _, _ ->
-                store.add(enrolment.toStudent())
+                val saved = store.add(enrolment.toStudent())
                 pipeline.students = store.students
-                Toast.makeText(this, "Saved ${d.name}", Toast.LENGTH_SHORT).show()
+                if (saved) Toast.makeText(this, "Saved ${d.name}", Toast.LENGTH_SHORT).show() else warnNotSaved()
                 Log.i(TAG, "Enrolled ${d.name} via $method with ${enrolment.templates.size} templates")
                 endCameraEnrolment()
             }
@@ -507,11 +521,11 @@ class MainActivity : ComponentActivity() {
             .setTitle("Delete ${student.details.name}?")
             .setMessage("Their face templates will be removed from this device.")
             .setPositiveButton("Delete") { _, _ ->
-                store.delete(student.id)
+                if (!store.delete(student.id)) warnNotSaved()
                 pipeline.students = store.students
             }
             .setNeutralButton("Forget learned only") { _, _ ->
-                store.update(student.copy(templates = student.templates.filter { it.pose != TemplateLearner.LEARNED }))
+                if (!store.update(student.copy(templates = student.templates.filter { it.pose != TemplateLearner.LEARNED }))) warnNotSaved()
                 pipeline.students = store.students
                 Toast.makeText(this, "Learned templates of ${student.details.name} removed", Toast.LENGTH_SHORT).show()
             }
@@ -521,10 +535,27 @@ class MainActivity : ComponentActivity() {
 
     /** A recognised student gained a template (pipeline learning); save it so it lasts. */
     private fun saveLearned(student: Student) {
-        store.update(student)
+        val saved = store.update(student)
         pipeline.students = store.students
         val learned = student.templates.count { it.pose == TemplateLearner.LEARNED }
-        diagnostics.log("learned a new view of ${student.details.name} ($learned learned templates)")
+        diagnostics.log("learned a new view of ${student.details.name} ($learned learned templates)" +
+            if (saved) "" else " – NOT SAVED, the student file could not be written")
+    }
+
+    /** The student file could not be written (e.g. storage full); the change only lasts until the app closes. */
+    private fun warnNotSaved() {
+        diagnostics.log("could not write the student file")
+        Toast.makeText(this, "Could not save the student list – the change will be lost when the app closes", Toast.LENGTH_LONG).show()
+    }
+
+    /** The student file was damaged on start-up (see StudentStore). */
+    private fun showLoadProblem(problem: String) {
+        diagnostics.log("student file problem: ${problem.replace('\n', ' ')}")
+        AlertDialog.Builder(this)
+            .setTitle("Student list problem")
+            .setMessage(problem)
+            .setPositiveButton("OK", null)
+            .show()
     }
 
     // ---------- Layout helpers ----------
