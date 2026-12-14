@@ -25,8 +25,26 @@ data class RosterEntry(
     }
 }
 
-/** When someone was marked present, and whether by face or by hand. */
-data class Mark(val atMs: Long, val manual: Boolean)
+/**
+ * When someone was marked present, and how: by face (strict rule), by hand,
+ * or by hand after the teacher confirmed an uncertain match ([reviewed]).
+ */
+data class Mark(val atMs: Long, val manual: Boolean, val reviewed: Boolean = false)
+
+/**
+ * An expected student a face looked like, without meeting the strict attendance
+ * rule. Never marks anyone; the teacher confirms or dismisses it.
+ */
+data class Review(
+    /** Checks on which this student was a face's best match (score >= reviewMinScore). */
+    val checks: Int,
+    val bestScore: Float,
+    /** Name of someone the face was nearly as similar to, at the best check. */
+    val lookAlike: String?,
+    val lastAtMs: Long,
+    /** The teacher said "not present". */
+    val dismissed: Boolean = false,
+)
 
 /** One attendance list: a lecture's groups, who was expected, and who was marked present. */
 data class AttendanceSession(
@@ -38,9 +56,17 @@ data class AttendanceSession(
     val roster: List<RosterEntry>,
     /** Present people by student id. */
     val marks: Map<String, Mark>,
+    /** Uncertain matches by student id (see Review). */
+    val reviews: Map<String, Review> = emptyMap(),
 ) {
     val isActive: Boolean get() = endedAtMs == null
     val presentCount: Int get() = roster.count { it.studentId in marks }
+
+    /** Expected people still waiting for the teacher's decision: not present, not dismissed, seen on at least [minChecks] checks. */
+    fun toReview(minChecks: Int): List<Pair<RosterEntry, Review>> = roster.mapNotNull { r ->
+        val review = reviews[r.studentId] ?: return@mapNotNull null
+        if (r.studentId in marks || review.dismissed || review.checks < minChecks) null else r to review
+    }.sortedByDescending { it.second.bestScore }
 }
 
 /**
@@ -55,8 +81,11 @@ data class AttendanceSession(
  * are kept, the original is copied aside, and [loadProblem] says what happened.
  *
  * Safe to use from any thread.
+ *
+ * [reviewMinChecks]: how often a student must be noted as uncertain before they
+ * appear on the review list (RecognitionConfig.reviewMinChecks).
  */
-class AttendanceStore(private val dir: File) {
+class AttendanceStore(private val dir: File, val reviewMinChecks: Int = 3) {
 
     private val file = AtomicFile(File(dir, FILE_NAME))
     private val writer: ExecutorService = Executors.newSingleThreadExecutor()
@@ -109,6 +138,48 @@ class AttendanceStore(private val dir: File) {
         if (current.roster.none { it.studentId == studentId }) return false
         replace(current.copy(marks = current.marks + (studentId to Mark(nowMs, manual = false))))
         return true
+    }
+
+    /**
+     * Notes an uncertain match of [studentId] in the open list (see Review). Returns
+     * true when this put them on the review list just now. Ignored for people
+     * not expected, already present, or dismissed by the teacher.
+     */
+    @Synchronized
+    fun noteUncertain(studentId: String, score: Float, lookAlike: String?, nowMs: Long): Boolean {
+        val current = active ?: return false
+        if (studentId in current.marks || current.roster.none { it.studentId == studentId }) return false
+        val old = current.reviews[studentId]
+        if (old?.dismissed == true) return false
+        val better = old == null || score > old.bestScore
+        val review = Review(
+            checks = (old?.checks ?: 0) + 1,
+            bestScore = if (better) score else old!!.bestScore,
+            lookAlike = if (better) lookAlike else old!!.lookAlike,
+            lastAtMs = nowMs,
+        )
+        val updated = current.copy(reviews = current.reviews + (studentId to review))
+        sessions = sessions.map { if (it.id == updated.id) updated else it }
+        // Notes come every frame: only write when the list or a best score visibly changes
+        val becameReviewable = review.checks == reviewMinChecks
+        if (becameReviewable || (review.checks > reviewMinChecks && review.bestScore >= (old?.bestScore ?: 0f) + 0.01f)) scheduleSave()
+        return becameReviewable
+    }
+
+    /** The teacher confirmed an uncertain match: marked present by hand, noted as reviewed. */
+    @Synchronized
+    fun confirmReview(sessionId: String, studentId: String, nowMs: Long) {
+        val session = sessions.firstOrNull { it.id == sessionId } ?: return
+        if (session.roster.none { it.studentId == studentId } || studentId in session.marks) return
+        replace(session.copy(marks = session.marks + (studentId to Mark(nowMs, manual = true, reviewed = true))))
+    }
+
+    /** The teacher said the uncertain match was not this student: removed from the review list for good. */
+    @Synchronized
+    fun dismissReview(sessionId: String, studentId: String) {
+        val session = sessions.firstOrNull { it.id == sessionId } ?: return
+        val review = session.reviews[studentId] ?: return
+        replace(session.copy(reviews = session.reviews + (studentId to review.copy(dismissed = true))))
     }
 
     /** Corrects a list by hand – the open one or an old one. */
@@ -211,13 +282,22 @@ class AttendanceStore(private val dir: File) {
             }
         })
         .put("marks", JSONArray().apply {
-            s.marks.forEach { (id, m) -> put(JSONObject().put("id", id).put("at", m.atMs).put("manual", m.manual)) }
+            s.marks.forEach { (id, m) ->
+                put(JSONObject().put("id", id).put("at", m.atMs).put("manual", m.manual).put("reviewed", m.reviewed))
+            }
+        })
+        .put("reviews", JSONArray().apply {
+            s.reviews.forEach { (id, r) ->
+                put(JSONObject().put("id", id).put("checks", r.checks).put("best", r.bestScore.toDouble())
+                    .put("lookAlike", r.lookAlike ?: JSONObject.NULL).put("last", r.lastAtMs).put("dismissed", r.dismissed))
+            }
         })
 
     private fun fromJson(o: JSONObject): AttendanceSession {
         val groups = o.getJSONArray("groups")
         val roster = o.getJSONArray("roster")
         val marks = o.getJSONArray("marks")
+        val reviews = o.optJSONArray("reviews") ?: JSONArray() // lists from before the review list have none
         return AttendanceSession(
             id = o.getString("id"),
             groups = List(groups.length()) { groups.getString(it) },
@@ -230,7 +310,17 @@ class AttendanceStore(private val dir: File) {
             },
             marks = (0 until marks.length()).associate { i ->
                 val m = marks.getJSONObject(i)
-                m.getString("id") to Mark(m.getLong("at"), m.optBoolean("manual", false))
+                m.getString("id") to Mark(m.getLong("at"), m.optBoolean("manual", false), m.optBoolean("reviewed", false))
+            },
+            reviews = (0 until reviews.length()).associate { i ->
+                val r = reviews.getJSONObject(i)
+                r.getString("id") to Review(
+                    checks = r.getInt("checks"),
+                    bestScore = r.getDouble("best").toFloat(),
+                    lookAlike = if (r.isNull("lookAlike")) null else r.getString("lookAlike"),
+                    lastAtMs = r.getLong("last"),
+                    dismissed = r.optBoolean("dismissed", false),
+                )
             },
         )
     }

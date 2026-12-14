@@ -11,6 +11,10 @@ import java.util.TimeZone
  *   Name,Group,Year,Status,Time,Method
  *   Anna Smith,9725003,2,Present,09:03:12,Face
  *   Ben Jones,9725003,2,Absent,,
+ *   Cara Lee,9725003,2,Present,09:41:05,Reviewed
+ *
+ * Method: Face (strict attendance rule), Manual (ticked by hand), Reviewed
+ * (an uncertain match the teacher confirmed).
  *
  * Everyone expected is listed, present or not, sorted by group and name.
  */
@@ -33,6 +37,7 @@ object AttendanceCsv {
                     mark?.let { time.format(Date(it.atMs)) } ?: "",
                     when {
                         mark == null -> ""
+                        mark.reviewed -> "Reviewed"
                         mark.manual -> "Manual"
                         else -> "Face"
                     },

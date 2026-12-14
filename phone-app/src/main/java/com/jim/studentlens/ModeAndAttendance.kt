@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.jim.studentlens.attendance.AttendanceCsv
 import com.jim.studentlens.attendance.AttendanceSession
 import com.jim.studentlens.attendance.AttendanceStore
+import com.jim.studentlens.attendance.AttendanceTaker
 import com.jim.studentlens.display.GlassesHud
 import com.jim.studentlens.recognition.RecognitionMode
 import com.jim.studentlens.recognition.RecognitionPipeline
@@ -23,9 +24,12 @@ import java.util.Locale
 /**
  * The recognition mode and attendance, as the teacher uses them:
  *  - Mode: corridor (everyone on the phone) or class (chosen groups only).
- *  - Attendance, in class mode: while it is on, everyone named in view is
- *    marked present (✓ in the glasses). Turning it off closes the list, so
- *    latecomers are not added. Lists can be corrected by hand and exported as CSV.
+ *  - Attendance, in class mode: while it is on, names are shown as usual, but
+ *    only faces that meet the stricter attendance rule are marked present
+ *    (✓ in the glasses). Uncertain matches go on a review list for the teacher
+ *    to confirm – never marked automatically. Turning attendance off closes the
+ *    list, so latecomers are not added. Lists can be corrected by hand and
+ *    exported as CSV.
  *
  * The chip at the top of the phone screen and the line at the top of the glasses
  * show what is going on; the attendance button only appears in class mode.
@@ -54,7 +58,7 @@ class ModeAndAttendance(
     fun start() {
         pipeline.mode = settings.mode
         if (attendance.active != null) {
-            if (settings.mode is RecognitionMode.Class) pipeline.attendance = ::markPresent
+            if (settings.mode is RecognitionMode.Class) pipeline.attendance = taker
             else attendance.endActive(now())
         }
         refresh()
@@ -65,16 +69,20 @@ class ModeAndAttendance(
         val mode = pipeline.mode
         val people = mode.candidates(students.students).size
         val session = attendance.active
+        val toReview = session?.toReview(attendance.reviewMinChecks)?.size ?: 0
         modeChip.text = when (mode) {
             RecognitionMode.Corridor -> "● CORRIDOR · everyone ($people) ▾"
             is RecognitionMode.Class -> "● CLASS · ${mode.groups.sorted().joinToString()} " +
-                (if (session != null) "· ✓ ${session.presentCount}/${session.roster.size}" else "($people)") + " ▾"
+                (if (session != null) "· ✓ ${session.presentCount}/${session.roster.size}" else "($people)") +
+                (if (toReview > 0) " · ? $toReview" else "") + " ▾"
         }
         // Invisible rather than gone, so Enrol and Menu stay where they are
         attendanceButton.visibility = if (mode is RecognitionMode.Class) View.VISIBLE else View.INVISIBLE
         attendanceButton.isActivated = session != null
         attendanceButton.text = session?.let { "● ${it.presentCount}/${it.roster.size}" } ?: "Attendance"
-        glassesHud.setStatusLine(session?.let { "ATTENDANCE ${it.presentCount}/${it.roster.size}" })
+        glassesHud.setStatusLine(session?.let {
+            "ATTENDANCE ${it.presentCount}/${it.roster.size}" + if (toReview > 0) " · $toReview TO REVIEW" else ""
+        })
     }
 
     // ---------- Mode ----------
@@ -123,14 +131,18 @@ class ModeAndAttendance(
 
     // ---------- Attendance ----------
 
-    /** The attendance button: starts taking attendance, or – while it runs – offers the list and stopping. */
+    /** The attendance button: starts taking attendance, or – while it runs – offers the list, the review list and stopping. */
     fun onAttendanceButton() {
         val session = attendance.active ?: return startAttendance()
+        val toReview = session.toReview(attendance.reviewMinChecks).size
+        val actions = listOfNotNull(
+            "Show the list" to { showSession(session.id) },
+            if (toReview > 0) "Review uncertain ($toReview)" to { showReviews(session.id) } else null,
+            "Stop taking attendance" to { stopAttendance(showList = true) },
+        )
         AlertDialog.Builder(activity)
             .setTitle("Attendance: ${session.presentCount} of ${session.roster.size} present")
-            .setItems(arrayOf("Show the list", "Stop taking attendance")) { _, which ->
-                if (which == 0) showSession(session.id) else stopAttendance(showList = true)
-            }
+            .setItems(actions.map { it.first }.toTypedArray()) { _, which -> actions[which].second() }
             .setNegativeButton("Close", null)
             .show()
     }
@@ -151,7 +163,7 @@ class ModeAndAttendance(
             return
         }
         attendance.start(mode.groups, expected, now())
-        pipeline.attendance = ::markPresent
+        pipeline.attendance = taker
         diagnostics.log("attendance started: ${mode.groups.sorted().joinToString()} (${expected.size} expected)")
         toast("Taking attendance – look at each student until a ✓ appears")
         refresh()
@@ -161,22 +173,92 @@ class ModeAndAttendance(
         val session = attendance.active ?: return
         pipeline.attendance = null
         attendance.endActive(now())
-        diagnostics.log("attendance stopped: ${attendance.sessions.first { it.id == session.id }.presentCount}/${session.roster.size} present")
+        val ended = attendance.sessions.first { it.id == session.id }
+        val toReview = ended.toReview(attendance.reviewMinChecks).size
+        diagnostics.log("attendance stopped: ${ended.presentCount}/${session.roster.size} present, $toReview to review")
         refresh()
-        if (showList) showSession(session.id)
+        // Uncertain matches first: the teacher decides about them while the lecture is fresh in mind
+        if (showList) if (toReview > 0) showReviews(session.id) else showSession(session.id)
     }
 
-    /** Called by the pipeline (camera thread) for every named face while attendance is on. */
-    private fun markPresent(student: Student): Boolean {
-        val before = attendance.active?.marks?.containsKey(student.id)
-        val present = attendance.markPresent(student.id, now())
-        if (present && before == false) {
-            activity.runOnUiThread {
-                diagnostics.log("present: ${student.details.name}")
-                refresh()
+    /** Called by the pipeline on the camera thread while attendance is on. */
+    private val taker = object : AttendanceTaker {
+        override fun isWaiting(studentId: String): Boolean {
+            val session = attendance.active ?: return false
+            return studentId !in session.marks && session.roster.any { it.studentId == studentId }
+        }
+
+        override fun isPresent(studentId: String): Boolean = attendance.active?.marks?.containsKey(studentId) == true
+
+        override fun markPresent(student: Student) {
+            val before = attendance.active?.marks?.containsKey(student.id)
+            if (attendance.markPresent(student.id, now()) && before == false) {
+                activity.runOnUiThread {
+                    diagnostics.log("present: ${student.details.name}")
+                    refresh()
+                }
             }
         }
-        return present
+
+        override fun noteUncertain(student: Student, score: Float, lookAlike: Student?) {
+            if (attendance.noteUncertain(student.id, score, lookAlike?.details?.name, now())) {
+                activity.runOnUiThread {
+                    diagnostics.log("to review: ${student.details.name} (%.2f)".format(Locale.US, score))
+                    refresh()
+                }
+            }
+        }
+    }
+
+    // ---------- Review list: uncertain matches, decided by the teacher ----------
+
+    /** Everyone a face looked like without meeting the attendance rule. Tapping one asks the teacher. */
+    private fun showReviews(sessionId: String) {
+        val session = attendance.sessions.firstOrNull { it.id == sessionId } ?: return
+        val pending = session.toReview(attendance.reviewMinChecks)
+        if (pending.isEmpty()) {
+            toast("Nothing left to review")
+            refresh()
+            return
+        }
+        val rows = pending.map { (r, review) ->
+            "${r.name} (${r.group}) · best %.2f".format(Locale.US, review.bestScore) +
+                (review.lookAlike?.let { " · also like $it" } ?: "")
+        }
+        AlertDialog.Builder(activity)
+            .setTitle("Not sure enough to mark – was this person here?")
+            .setItems(rows.toTypedArray()) { _, i -> askAbout(sessionId, pending[i].first.studentId) }
+            .setPositiveButton("Show the list") { _, _ -> showSession(sessionId) }
+            .setNegativeButton("Later", null)
+            .show()
+    }
+
+    private fun askAbout(sessionId: String, studentId: String) {
+        val session = attendance.sessions.firstOrNull { it.id == sessionId } ?: return
+        val r = session.roster.firstOrNull { it.studentId == studentId } ?: return
+        val review = session.reviews[studentId] ?: return
+        val message = buildString {
+            append("A face looked like ${r.name} (best match %.2f, ${review.checks} checks, last at ${TIME.format(Date(review.lastAtMs))})".format(Locale.US, review.bestScore))
+            append(", but not clearly enough to mark them present automatically.")
+            review.lookAlike?.let { append("\n\nIt looked almost as much like $it.") }
+        }
+        AlertDialog.Builder(activity)
+            .setTitle("Was ${r.name} here?")
+            .setMessage(message)
+            .setPositiveButton("Present") { _, _ ->
+                attendance.confirmReview(sessionId, studentId, now())
+                diagnostics.log("review: ${r.name} confirmed present")
+                refresh()
+                showReviews(sessionId)
+            }
+            .setNeutralButton("Not present") { _, _ ->
+                attendance.dismissReview(sessionId, studentId)
+                diagnostics.log("review: ${r.name} dismissed")
+                refresh()
+                showReviews(sessionId)
+            }
+            .setNegativeButton("Later") { _, _ -> showReviews(sessionId) }
+            .show()
     }
 
     fun showSessions() {
@@ -186,8 +268,10 @@ class ModeAndAttendance(
             return
         }
         val rows = sessions.map {
+            val toReview = it.toReview(attendance.reviewMinChecks).size
             "${DATE_TIME.format(Date(it.startedAtMs))} · ${it.groups.joinToString()} · " +
-                "${it.presentCount}/${it.roster.size} present" + if (it.isActive) " (now)" else ""
+                "${it.presentCount}/${it.roster.size} present" +
+                (if (toReview > 0) " · $toReview to review" else "") + if (it.isActive) " (now)" else ""
         }
         AlertDialog.Builder(activity)
             .setTitle("Attendance lists")
@@ -203,6 +287,7 @@ class ModeAndAttendance(
             val mark = session.marks[r.studentId]
             val how = when {
                 mark == null -> ""
+                mark.reviewed -> "  · ${TIME.format(Date(mark.atMs))} reviewed"
                 mark.manual -> "  · ${TIME.format(Date(mark.atMs))} by hand"
                 else -> "  · ${TIME.format(Date(mark.atMs))}"
             }
@@ -216,8 +301,21 @@ class ModeAndAttendance(
                 refresh()
             }
             .setPositiveButton("Export CSV") { _, _ -> export(session.id) }
-            .setNeutralButton("Delete") { _, _ -> confirmDelete(session.id) }
+            .setNeutralButton("More…") { _, _ -> moreFor(session.id) }
             .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun moreFor(sessionId: String) {
+        val session = attendance.sessions.firstOrNull { it.id == sessionId } ?: return
+        val toReview = session.toReview(attendance.reviewMinChecks).size
+        val actions = listOfNotNull(
+            if (toReview > 0) "Review uncertain ($toReview)" to { showReviews(sessionId) } else null,
+            "Delete this list" to { confirmDelete(sessionId) },
+        )
+        AlertDialog.Builder(activity)
+            .setItems(actions.map { it.first }.toTypedArray()) { _, which -> actions[which].second() }
+            .setNegativeButton("Back") { _, _ -> showSession(sessionId) }
             .show()
     }
 

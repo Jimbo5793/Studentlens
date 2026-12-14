@@ -142,7 +142,7 @@ class MainActivity : ComponentActivity() {
         pipeline.onTemplateLearned = { student -> runOnUiThread { saveLearned(student) } }
         showStudentsNeedingReEnrolment()
 
-        attendanceStore = AttendanceStore(filesDir)
+        attendanceStore = AttendanceStore(filesDir, config.reviewMinChecks)
         attendanceStore.loadProblem?.let { showLoadProblem(it) }
         val modeChip = findViewById<TextView>(R.id.modeChip)
         val attendanceButton = findViewById<Button>(R.id.attendanceButton)

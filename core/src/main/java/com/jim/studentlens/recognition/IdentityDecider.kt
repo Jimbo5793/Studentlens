@@ -27,6 +27,8 @@ class IdentityDecider(private val config: RecognitionConfig) {
         val margin: Float?,
         /** Short explanation for the debug overlay and the log. */
         val status: String,
+        /** The second-best student, if any (e.g. who a face was confused with). */
+        val runnerUp: Candidate? = null,
     )
 
     private var streakStudentId: String? = null
@@ -40,7 +42,8 @@ class IdentityDecider(private val config: RecognitionConfig) {
 
     fun decide(candidates: List<Candidate>): Decision {
         val best = candidates.firstOrNull() ?: return noAttempt("no students enrolled")
-        val second = candidates.getOrNull(1)?.score
+        val runnerUp = candidates.getOrNull(1)
+        val second = runnerUp?.score
         val margin = best.score - (second ?: 0f)
 
         val failure = when {
@@ -50,7 +53,7 @@ class IdentityDecider(private val config: RecognitionConfig) {
         }
         if (failure != null) {
             reset()
-            return Decision(null, best, second, margin, failure)
+            return Decision(null, best, second, margin, failure, runnerUp)
         }
 
         if (best.student.id == streakStudentId) {
@@ -62,9 +65,9 @@ class IdentityDecider(private val config: RecognitionConfig) {
 
         val needed = config.requiredConsecutiveFrames
         return if (streak >= needed) {
-            Decision(best.student, best, second, margin, "showing")
+            Decision(best.student, best, second, margin, "showing", runnerUp)
         } else {
-            Decision(null, best, second, margin, "agreeing $streak/$needed")
+            Decision(null, best, second, margin, "agreeing $streak/$needed", runnerUp)
         }
     }
 

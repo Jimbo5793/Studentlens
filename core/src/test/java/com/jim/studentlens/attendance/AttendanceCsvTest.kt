@@ -51,4 +51,11 @@ class AttendanceCsvTest {
     fun fileNameHasGroupsAndDate() {
         assertEquals("attendance_9725003+9723005(a)_1970-01-01_0900.csv", AttendanceCsv.fileName(session, utc))
     }
+
+    @Test
+    fun aConfirmedUncertainMatchIsListedAsReviewed() {
+        val reviewed = session.copy(marks = mapOf("b" to Mark(nineOClock + 300_000, manual = true, reviewed = true)))
+        val row = AttendanceCsv.build(reviewed, utc).lines().first { it.startsWith("Ben") }
+        assertEquals("Ben Jones,9725003,2,Present,09:05:00,Reviewed", row)
+    }
 }

@@ -28,6 +28,24 @@ data class RecognitionConfig(
      */
     val lostFaceGraceMs: Long = 500,
 
+    // --- Attendance: a stricter rule than showing a name (see MultiFaceRecognizer) ---
+    /**
+     * Names are shown with the mode's normal rule. Marking someone present is a
+     * record, so it needs more: this score (with the same minMargin) on
+     * attendanceConsecutiveChecks checks of the face in a row. Must not be below
+     * matchThreshold or classMatchThreshold.
+     */
+    val attendanceThreshold: Float = 0.65f,
+    val attendanceConsecutiveChecks: Int = 8,
+    /**
+     * An expected student who is not yet present but was the best match of a face
+     * with at least this score goes on the review list – for the teacher to confirm,
+     * never marked automatically...
+     */
+    val reviewMinScore: Float = 0.5f,
+    /** ...once this has happened on at least this many checks (one bad frame is not enough). */
+    val reviewMinChecks: Int = 3,
+
     // --- Several faces at once (see MultiFaceRecognizer) ---
     /** Faces turned into templates per frame; the others wait their turn, so the frame rate stays up. */
     val maxFacesPerFrame: Int = 2,

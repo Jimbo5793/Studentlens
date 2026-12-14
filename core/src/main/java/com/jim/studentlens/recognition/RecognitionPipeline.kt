@@ -3,6 +3,7 @@ package com.jim.studentlens.recognition
 import android.os.SystemClock
 import android.util.Log
 import com.jim.studentlens.RecognitionConfig
+import com.jim.studentlens.attendance.AttendanceTaker
 import com.jim.studentlens.camera.CameraFrame
 import com.jim.studentlens.camera.CameraSource
 import com.jim.studentlens.display.DebugInfo
@@ -18,7 +19,8 @@ import kotlin.math.abs
  * The logic in the middle. For every camera frame:
  *   detect faces -> follow each face -> make templates for a few of them ->
  *   compare with the [mode]'s people -> name each face once it is confirmed ->
- *   mark attendance -> show boxes, names and the card
+ *   mark attendance (strict rule) or note uncertain matches for review ->
+ *   show boxes, names and the card
  *
  * It only knows the three interfaces, never the concrete classes, so the same
  * pipeline runs unchanged with the phone or glasses camera and any display.
@@ -67,12 +69,9 @@ class RecognitionPipeline(
     @Volatile
     var debugDetails = false
 
-    /**
-     * While attendance is being taken: called for every named face, returns
-     * whether that person is (now) marked present. Called on the camera thread.
-     */
+    /** Set while attendance is being taken, null otherwise. Called on the camera thread. */
     @Volatile
-    var attendance: ((Student) -> Boolean)? = null
+    var attendance: AttendanceTaker? = null
 
     /**
      * For the live accuracy check: receives every template made of the face at the
@@ -157,6 +156,7 @@ class RecognitionPipeline(
         var embeddingMs = 0L
         var checked = 0
         val made = HashMap<FaceResult, FloatArray>()
+        val taker = attendance
         val result = recognizer.process(
             faces, frame.width, frame.height, t1,
             candidates = mode.candidates(students),
@@ -168,6 +168,7 @@ class RecognitionPipeline(
                 }
             },
             modelId = matcher.modelId,
+            attendanceWanted = { student -> taker?.isWaiting(student.id) == true },
             makeTemplate = { face ->
                 val start = SystemClock.elapsedRealtime()
                 matcher.createTemplate(frame, face).also {
@@ -187,9 +188,7 @@ class RecognitionPipeline(
         }
 
         // Stage 4: attendance, then show boxes, names and the card
-        val mark = attendance
-        val shownFaces = if (mark == null) result.faces
-        else result.faces.map { if (it.student != null && mark(it.student)) it.copy(present = true) else it }
+        val shownFaces = if (taker == null) result.faces else takeAttendance(taker, result)
         val primary = result.primary?.let { p -> shownFaces[result.faces.indexOfFirst { it === p }] }
         display.showFaces(shownFaces, primary, frame.width, frame.height)
         display.showCard(primary?.student)
@@ -225,6 +224,26 @@ class RecognitionPipeline(
                 "best=${decision?.best?.let { "%s %.3f".format(Locale.US, it.student.details.name, it.score) } ?: "-"} " +
                 "detection=${t1 - t0}ms embedding=${embeddingMs}ms total=${totalMs}ms"
         )
+    }
+
+    /**
+     * Names are shown with the normal rule; only faces that also met the strict
+     * attendance rule are marked present. Any other check whose best match is an
+     * expected, not-yet-present student is passed on for the teacher's review.
+     * Returns the faces with present = true for everyone marked present.
+     */
+    private fun takeAttendance(taker: AttendanceTaker, result: MultiFaceRecognizer.Result): List<TrackedFace> {
+        for (face in result.faces) {
+            val student = face.student ?: continue
+            if (face.attendanceConfirmed && taker.isWaiting(student.id)) taker.markPresent(student)
+        }
+        for (check in result.checks) {
+            val best = check.best ?: continue
+            if (best.score < config.reviewMinScore || !taker.isWaiting(best.student.id)) continue
+            val lookAlike = check.runnerUp?.takeIf { best.score - it.score < config.minMargin }?.student
+            taker.noteUncertain(best.student, best.score, lookAlike)
+        }
+        return result.faces.map { if (it.student != null && taker.isPresent(it.student.id)) it.copy(present = true) else it }
     }
 
     /** Head turn within ±recognitionMaxYawDegrees. Matchers without head angles always pass. */

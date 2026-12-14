@@ -13,6 +13,11 @@ data class TrackedFace(
     val status: String,
     /** True when this person has been marked present (attendance). */
     val present: Boolean = false,
+    /**
+     * True when the name also meets the stricter attendance rule
+     * (attendanceThreshold on attendanceConsecutiveChecks checks in a row).
+     */
+    val attendanceConfirmed: Boolean = false,
 )
 
 /**
@@ -31,6 +36,11 @@ data class TrackedFace(
  *
  * One person can only be on one face: if a second face confidently matches a
  * person already named elsewhere, the stronger match keeps the name.
+ *
+ * Attendance uses a stricter rule than showing a name: each face also counts
+ * its checks in a row with score >= attendanceThreshold (and the usual margin).
+ * A named face whose person still needs that evidence (attendanceWanted) is
+ * checked every frame, like an unnamed face, instead of once a second.
  *
  * Not thread-safe: use from the pipeline's frame thread only.
  */
@@ -51,6 +61,8 @@ class MultiFaceRecognizer(private var config: RecognitionConfig) {
         /** The latest decision about the primary face, for the debug overlay. */
         val primaryDecision: IdentityDecider.Decision?,
         val confirmations: List<Confirmation>,
+        /** Every decision made this frame (one per face checked) – used for the attendance review list. */
+        val checks: List<IdentityDecider.Decision>,
     )
 
     private inner class Track(var face: FaceResult, var lastSeenMs: Long) {
@@ -62,11 +74,35 @@ class MultiFaceRecognizer(private var config: RecognitionConfig) {
         var decision: IdentityDecider.Decision? = null
         /** Set when this face can't be checked this frame (e.g. turned away). */
         var skipReason: String? = null
+        /** Attendance rule: who the last checks in a row strongly matched, and how many. */
+        var strictId: String? = null
+        var strictStreak = 0
+        /** The person this face met the attendance rule for (kept once met). */
+        var strictMetId: String? = null
+
+        val attendanceConfirmed: Boolean get() = student != null && strictMetId == student!!.id
 
         fun forget() {
             student = null
             score = 0f
             decider.noAttempt("forgotten")
+            strictId = null
+            strictStreak = 0
+            strictMetId = null
+        }
+
+        fun countStrict(decision: IdentityDecider.Decision) {
+            val best = decision.best
+            if (best == null || best.score < config.attendanceThreshold || (decision.margin ?: 0f) < config.minMargin) {
+                strictId = null
+                strictStreak = 0
+                return
+            }
+            if (best.student.id == strictId) strictStreak++ else {
+                strictId = best.student.id
+                strictStreak = 1
+            }
+            if (strictStreak >= config.attendanceConsecutiveChecks) strictMetId = best.student.id
         }
     }
 
@@ -89,6 +125,8 @@ class MultiFaceRecognizer(private var config: RecognitionConfig) {
      * [candidates]: the people faces may be. [skipReason] says why a face should
      * not be checked this frame (null = check it). [makeTemplate] is the slow step;
      * [modelId] names the model it uses, so only templates of that model are compared.
+     * [attendanceWanted]: true for a person still waiting to be marked present, so
+     * their face is checked every frame until it meets the attendance rule.
      */
     fun process(
         faces: List<FaceResult>,
@@ -98,6 +136,7 @@ class MultiFaceRecognizer(private var config: RecognitionConfig) {
         candidates: List<Student>,
         skipReason: (FaceResult) -> String?,
         modelId: String,
+        attendanceWanted: (Student) -> Boolean = { false },
         makeTemplate: (FaceResult) -> FloatArray,
     ): Result {
         val seen = follow(faces, nowMs)
@@ -111,17 +150,26 @@ class MultiFaceRecognizer(private var config: RecognitionConfig) {
         lastPrimaryTrackingId = primaryFace?.trackingId
 
         seen.forEach { it.skipReason = skipReason(it.face) }
+        val needsStrict = seen.filterTo(HashSet()) { t ->
+            t.student?.let { !t.attendanceConfirmed && attendanceWanted(it) } == true
+        }
         val toCheck = seen
-            .filter { it.skipReason == null && (it.student == null || nowMs - it.lastCheckedMs >= config.recheckIntervalMs) }
-            .sortedWith(compareBy<Track>({ it.student != null }, { it !== primary }, { it.lastCheckedMs }))
+            .filter {
+                it.skipReason == null &&
+                    (it.student == null || it in needsStrict || nowMs - it.lastCheckedMs >= config.recheckIntervalMs)
+            }
+            .sortedWith(compareBy<Track>({ it.student != null }, { it !in needsStrict }, { it !== primary }, { it.lastCheckedMs }))
             .take(config.maxFacesPerFrame)
 
         val confirmations = mutableListOf<Confirmation>()
+        val checks = mutableListOf<IdentityDecider.Decision>()
         for (track in toCheck) {
             val template = makeTemplate(track.face)
             val decision = track.decider.decide(StudentRanker.rank(template, candidates, modelId))
             track.lastCheckedMs = nowMs
             track.decision = decision
+            track.countStrict(decision)
+            checks += decision
             val student = decision.student ?: continue
             val score = decision.best!!.score
 
@@ -140,9 +188,9 @@ class MultiFaceRecognizer(private var config: RecognitionConfig) {
             confirmations += Confirmation(student, track.face, template, decision)
         }
 
-        val result = seen.map { TrackedFace(it.face, it.student, statusOf(it)) }
+        val result = seen.map { TrackedFace(it.face, it.student, statusOf(it), attendanceConfirmed = it.attendanceConfirmed) }
         val primaryResult = primary?.let { p -> result[seen.indexOf(p)] }
-        return Result(result, primaryResult, primary?.decision, confirmations)
+        return Result(result, primaryResult, primary?.decision, confirmations, checks)
     }
 
     /** Matches this frame's faces to followed faces; returns the followed faces that are in view now. */

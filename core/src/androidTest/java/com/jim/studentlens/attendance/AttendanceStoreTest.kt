@@ -148,4 +148,82 @@ class AttendanceStoreTest {
         assertNotNull(store.loadProblem)
         assertEquals(1, dir.listFiles()!!.count { it.name.startsWith("attendance.corrupt-") })
     }
+
+    // ---------- Review list ----------
+
+    @Test
+    fun anUncertainMatchGoesToReviewAfterThreeChecksAndIsNeverMarked() {
+        val store = AttendanceStore(dir, reviewMinChecks = 3)
+        store.start(listOf("IT-21"), listOf(anna, ben), 1000)
+        assertFalse(store.noteUncertain("anna", 0.55f, null, 2000))
+        assertFalse(store.noteUncertain("anna", 0.58f, "Ben", 2100))
+        assertTrue(store.noteUncertain("anna", 0.52f, null, 2200)) // now on the list
+        val session = store.active!!
+        assertEquals(0, session.presentCount)
+        val (entry, review) = session.toReview(3).single()
+        assertEquals("anna", entry.studentId)
+        assertEquals(3, review.checks)
+        assertEquals(0.58f, review.bestScore)
+        assertEquals("Ben", review.lookAlike) // from the best check
+    }
+
+    @Test
+    fun peopleAlreadyPresentOrNotExpectedAreNotReviewed() {
+        val store = AttendanceStore(dir, reviewMinChecks = 1)
+        store.start(listOf("IT-21"), listOf(anna, ben), 1000)
+        store.markPresent("anna", 1500)
+        assertFalse(store.noteUncertain("anna", 0.55f, null, 2000))
+        assertFalse(store.noteUncertain("cara", 0.55f, null, 2000))
+        assertTrue(store.active!!.toReview(1).isEmpty())
+    }
+
+    @Test
+    fun markingSomeoneLaterTakesThemOffTheReviewList() {
+        val store = AttendanceStore(dir, reviewMinChecks = 1)
+        store.start(listOf("IT-21"), listOf(anna), 1000)
+        store.noteUncertain("anna", 0.55f, null, 2000)
+        store.markPresent("anna", 3000)
+        assertTrue(store.active!!.toReview(1).isEmpty())
+    }
+
+    @Test
+    fun theTeacherConfirmsOrDismisses() {
+        val store = AttendanceStore(dir, reviewMinChecks = 1)
+        val id = store.start(listOf("IT-21"), listOf(anna, ben), 1000).id
+        store.noteUncertain("anna", 0.55f, null, 2000)
+        store.noteUncertain("ben", 0.55f, null, 2000)
+        store.endActive(3000) // reviewed after the lecture
+        store.confirmReview(id, "anna", 4000)
+        store.dismissReview(id, "ben")
+        val s = store.sessions.single()
+        assertTrue(s.marks.getValue("anna").reviewed)
+        assertTrue(s.marks.getValue("anna").manual)
+        assertFalse("ben" in s.marks)
+        assertTrue(s.toReview(1).isEmpty())
+    }
+
+    @Test
+    fun aDismissedPersonDoesNotComeBack() {
+        val store = AttendanceStore(dir, reviewMinChecks = 1)
+        val id = store.start(listOf("IT-21"), listOf(anna), 1000).id
+        store.noteUncertain("anna", 0.55f, null, 2000)
+        store.dismissReview(id, "anna")
+        assertFalse(store.noteUncertain("anna", 0.6f, null, 3000))
+        assertTrue(store.active!!.toReview(1).isEmpty())
+    }
+
+    @Test
+    fun reviewsAreSavedAndComeBack() {
+        val store = AttendanceStore(dir, reviewMinChecks = 2)
+        val id = store.start(listOf("IT-21"), listOf(anna, ben), 1000).id
+        repeat(2) { store.noteUncertain("anna", 0.57f, "Ben", 2000) }
+        store.noteUncertain("ben", 0.51f, null, 2000)
+        store.confirmReview(id, "anna", 3000)
+        store.flush()
+
+        val s = AttendanceStore(dir, reviewMinChecks = 2).sessions.single()
+        assertTrue(s.marks.getValue("anna").reviewed)
+        assertEquals("Ben", s.reviews.getValue("anna").lookAlike)
+        assertEquals(1, s.reviews.getValue("ben").checks)
+    }
 }
