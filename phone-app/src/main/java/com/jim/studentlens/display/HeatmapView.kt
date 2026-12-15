@@ -49,12 +49,13 @@ class HeatmapView @JvmOverloads constructor(context: Context, attrs: AttributeSe
         style = Paint.Style.STROKE
         strokeWidth = 1f
     }
+    // The app's green, with a dark outline so it stays readable over the tinted cells
     private val text = Paint().apply {
-        color = Color.WHITE
+        color = Color.rgb(0, 255, 102)
         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         textAlign = Paint.Align.CENTER
         isAntiAlias = true
-        setShadowLayer(3f, 0f, 0f, Color.BLACK)
+        setShadowLayer(5f, 0f, 0f, Color.BLACK)
     }
     private val legend = Paint().apply {
         color = Color.rgb(0, 255, 102)
@@ -63,7 +64,7 @@ class HeatmapView @JvmOverloads constructor(context: Context, attrs: AttributeSe
         setShadowLayer(3f, 0f, 0f, Color.BLACK)
     }
     private val markerPaint = Paint().apply {
-        color = Color.rgb(255, 200, 0)
+        color = Color.rgb(0, 255, 102)
         style = Paint.Style.STROKE
         strokeWidth = 4f
         pathEffect = DashPathEffect(floatArrayOf(14f, 10f), 0f)

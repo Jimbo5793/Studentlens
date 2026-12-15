@@ -93,19 +93,19 @@ class GlassesOverlayView(context: Context) : View(context) {
         isAntiAlias = true
     }
     private val subtitlePaint = Paint().apply {
-        color = Color.WHITE
-        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        color = green
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         textAlign = Paint.Align.CENTER
         isAntiAlias = true
     }
     private val markerPaint = Paint().apply {
-        color = Color.rgb(255, 200, 0)
+        color = green
         style = Paint.Style.STROKE
         strokeWidth = 3f
         pathEffect = DashPathEffect(floatArrayOf(12f, 8f), 0f)
     }
     private val markerLabelPaint = Paint().apply {
-        color = Color.rgb(255, 200, 0)
+        color = green
         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         textAlign = Paint.Align.CENTER
         isAntiAlias = true
