@@ -23,8 +23,12 @@ data class SegmenterConfig(
     val noiseRise: Float = 0.005f,
     /** Speech starts after this many loud blocks in a row (a cough or a click is shorter). */
     val startBlocks: Int = 3,
-    /** A sentence ends after this much quiet... */
-    val endSilenceMs: Int = 700,
+    /**
+     * A piece ends after this much quiet... Short, so each turn of a conversation is
+     * its own piece in one language: people answer after under a second, and with
+     * 700 ms whole Russian-English exchanges ran together (seen on the phone).
+     */
+    val endSilenceMs: Int = 400,
     /** ...or when it gets this long (subtitles must not lag far behind)... */
     val maxSegmentMs: Int = 8_000,
     /** ...then cut at the quietest moment of its last stretch this long, not mid-word. */

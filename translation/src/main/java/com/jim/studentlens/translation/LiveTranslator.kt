@@ -213,7 +213,6 @@ class LiveTranslator(private val context: Context, private val log: (String) -> 
         main.post { if (listening) emit(Event.Status("LISTENING")) }
         val languages = (listOf(s.mine) + s.candidates.filter { it != s.mine }).map { it.whisper }
         var clipNumber = 0
-        var lastLanguage: Language? = null
         try {
             while (listening) {
                 val piece = try {
@@ -222,12 +221,12 @@ class LiveTranslator(private val context: Context, private val log: (String) -> 
                     break
                 } ?: continue
                 s.clipLabel?.let { label -> saveClip(label, ++clipNumber, piece.audio) }
-                // The rest of a sentence that was cut keeps the sentence's language (same speaker);
-                // short remainders were the ones the detector got wrong on the phone
-                val asked = lastLanguage?.takeIf { piece.continued }?.let { listOf(it.whisper) } ?: languages
-                val heard = engine.hear(piece.audio, asked) ?: continue
+                // Every piece gets its own language check. Making a piece that continues a cut one keep
+                // that language broke conversations: turns change without a pause, so whole exchanges
+                // became "continued" and Russian was forced into English ("вы преподаватель?" -> "you
+                // are a supervisor") and English into Russian (garbage)
+                val heard = engine.hear(piece.audio, languages) ?: continue
                 val language = Language.ofWhisper(heard.language)
-                lastLanguage = language
                 val decision = TranscriptFilter.decide(language, heard.text, heard.wordConfidence, s.mine)
                 log("translation: %.1f s%s in %d ms (detector %d ms) → %s, words %.2f, detector %s → %s".format(Locale.US,
                     piece.audio.size / WavFile.SAMPLE_RATE.toFloat(), if (piece.continued) " (continued)" else "", heard.ms, heard.detectorMs, language?.tag ?: heard.language,

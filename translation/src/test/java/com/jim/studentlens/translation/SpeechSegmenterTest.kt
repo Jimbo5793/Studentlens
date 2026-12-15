@@ -104,4 +104,11 @@ class SpeechSegmenterTest {
         val pieces = SpeechSegmenter().playPieces(quiet(500), tone(1500), quiet(1000), tone(1500), quiet(1000))
         assertEquals(listOf(false, false), pieces.map { it.continued })
     }
+
+    @Test
+    fun turnsOfAConversationAreSeparatePieces() {
+        // Speakers answering each other after half a second
+        val pieces = SpeechSegmenter().play(quiet(500), tone(2000), quiet(500), tone(1800), quiet(500), tone(2200), quiet(1000))
+        assertEquals(3, pieces.size)
+    }
 }
