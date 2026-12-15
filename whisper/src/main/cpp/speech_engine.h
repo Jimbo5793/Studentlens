@@ -29,10 +29,6 @@ struct SpeechOptions {
     LanguageChoice choice = LanguageChoice::DETECTOR;
     // Limit the transcription's 30 s window to the length of the speech (faster)
     bool sizedAudioContext = true;
-    // Preferred language (e.g. that of the sentence this piece continues): kept unless
-    // the detector gives another candidate at least [overrideScore]. Empty = none.
-    std::string prefer;
-    float overrideScore = 0.8f;
 };
 
 struct LanguageResult {
