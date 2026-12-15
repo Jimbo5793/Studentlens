@@ -67,4 +67,21 @@ class SpeechSegmenterTest {
         val piece = s.flush()
         assertTrue(piece != null && piece.size >= rate)
     }
+
+    @Test
+    fun softSpeechAfterAPauseIsStillSpeech() {
+        // Found on the phone: a quiet speaker (peaks ~1000) with soft syllables between
+        // sentences. The soft parts must not raise the noise level so far that the
+        // next sentence no longer counts as speech.
+        val s = SpeechSegmenter()
+        val pieces = s.play(quiet(1000), tone(1500, 1000), tone(800, 250), tone(1500, 1000), quiet(1500))
+        assertTrue("both sentences heard, got ${pieces.size}", pieces.isNotEmpty())
+        val seconds = pieces.sumOf { it.size } / rate.toFloat()
+        assertTrue("most of the 3.8 s kept, was $seconds", seconds >= 3.0f)
+    }
+
+    @Test
+    fun aQuietSpeakerIsHeard() {
+        assertEquals(1, SpeechSegmenter().play(quiet(1000), tone(1500, 600), quiet(1000)).size)
+    }
 }

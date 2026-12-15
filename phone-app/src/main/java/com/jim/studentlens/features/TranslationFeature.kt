@@ -15,6 +15,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
@@ -263,6 +264,9 @@ class TranslationFeature(
         val engineFile = model.file(activity.filesDir)
         listening = true
         pieces.clear()
+        // Android gives an app silence instead of sound once the screen turns off (measured:
+        // silenced within 0.2 s of the 30 s screen timeout), so keep it on while listening
+        activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setState("LOADING")
         worker = thread(name = "whisper") { recognise(engineFile) }
         recorder = thread(name = "microphone") { record() }
@@ -270,6 +274,7 @@ class TranslationFeature(
 
     private fun stopListening() {
         listening = false
+        activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         recorder?.interrupt()
         worker?.interrupt()
         recorder = null
@@ -299,16 +304,28 @@ class TranslationFeature(
         chooseMicrophone(record)
         val segmenter = SpeechSegmenter()
         val buffer = ShortArray(rate / 50) // 20 ms
+        var lastReport = SystemClock.elapsedRealtime()
+        var piecesSinceReport = 0
         try {
             record.startRecording()
+            diagnostics.log("translation: recording, source ${record.audioSource}, routed to ${record.routedDevice?.productName} " +
+                "(type ${record.routedDevice?.type})")
             while (listening && !Thread.currentThread().isInterrupted) {
                 val n = record.read(buffer, 0, buffer.size)
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastReport >= LEVEL_REPORT_MS) {
+                    diagnostics.log("translation: mic peak %.0f, noise %.0f, speech needs %.0f, pieces %d".format(Locale.US,
+                        segmenter.takePeak(), segmenter.noiseLevel, segmenter.speechThreshold, piecesSinceReport))
+                    lastReport = now
+                    piecesSinceReport = 0
+                }
                 if (n <= 0) continue
                 if (speaking) {
                     segmenter.flush() // drop what our own voice started
                     continue
                 }
                 for (piece in segmenter.feed(buffer, n)) {
+                    piecesSinceReport++
                     // Keep up: if recognition falls behind, the oldest waiting piece is dropped
                     while (pieces.size >= MAX_WAITING) pieces.pollFirst()
                     pieces.offerLast(piece)
@@ -354,8 +371,12 @@ class TranslationFeature(
                     break
                 } ?: continue
                 val start = SystemClock.elapsedRealtime()
-                val t = engine.transcribe(piece, allowed, THREADS) ?: continue
+                val t = engine.transcribe(piece, allowed, THREADS)
                 val ms = SystemClock.elapsedRealtime() - start
+                if (t == null) {
+                    diagnostics.log("translation: Whisper returned nothing for %.1f s of audio (%d ms)".format(Locale.US, piece.size / 16_000f, ms))
+                    continue
+                }
                 if (isHallucination(t)) {
                     diagnostics.log("translation: dropped (no speech %.2f, %d ms)".format(Locale.US, t.noSpeechProbability, ms))
                     continue
@@ -363,6 +384,7 @@ class TranslationFeature(
                 val language = Language.ofWhisper(t.language) ?: continue
                 diagnostics.log("translation: heard ${language.tag} (%.2f), %.1f s audio in %d ms".format(Locale.US,
                     t.languageProbability, piece.size / 16_000f, ms))
+                diagnostics.log("translation: text \"${t.text}\"")
                 main.post { onHeard(language, t.text) }
             }
         } finally {
@@ -402,7 +424,10 @@ class TranslationFeature(
 
     private fun translate(pair: Pair<Language, Language>, text: String, done: (String) -> Unit) {
         translator(pair).translate(text)
-            .addOnSuccessListener { if (isOn) done(it) }
+            .addOnSuccessListener {
+                diagnostics.log("translation: ${pair.first.tag}→${pair.second.tag} \"$it\"")
+                if (isOn) done(it)
+            }
             .addOnFailureListener { e -> diagnostics.log("translation failed: $e") }
     }
 
@@ -503,7 +528,9 @@ class TranslationFeature(
     private fun toast(text: String) = Toast.makeText(activity, text, Toast.LENGTH_LONG).show()
 
     private companion object {
-        const val THREADS = 4
+        /** The phone has 8 cores; 6 for Whisper leaves room for face recognition. */
+        const val THREADS = 6
+        const val LEVEL_REPORT_MS = 5000L
         /** Pieces of speech waiting for Whisper; more and the oldest is dropped so subtitles stay current. */
         const val MAX_WAITING = 3
         const val MAX_SUBTITLES = 3

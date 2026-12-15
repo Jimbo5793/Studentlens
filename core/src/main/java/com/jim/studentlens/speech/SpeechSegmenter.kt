@@ -10,8 +10,17 @@ data class SegmenterConfig(
     val blockMs: Int = 30,
     /** Speech = this many times louder than the background noise... */
     val speechFactor: Float = 3f,
-    /** ...and at least this loud (RMS of 16-bit samples), so a silent room isn't "speech". */
-    val minSpeechLevel: Float = 300f,
+    /**
+     * ...and at least this loud (RMS of 16-bit samples), so a silent room isn't "speech".
+     * Measured on the phone: quiet room 25–60, speech from about a metre 400–2000.
+     */
+    val minSpeechLevel: Float = 150f,
+    /**
+     * How fast the background-noise estimate follows a louder room (per 30 ms block):
+     * slowly (about 6 s), so the soft parts of speech between words are not taken
+     * for noise. It follows a quieter room at once.
+     */
+    val noiseRise: Float = 0.005f,
     /** Speech starts after this many loud blocks in a row (a cough or a click is shorter). */
     val startBlocks: Int = 3,
     /** A sentence ends after this much quiet... */
@@ -51,6 +60,15 @@ class SpeechSegmenter(private val config: SegmenterConfig = SegmenterConfig()) {
     /** Background noise level right now (for the settings screen / debugging). */
     val noiseLevel: Float get() = noise
 
+    /** Loudest 30 ms block since the last [takePeak] call (for diagnostics). */
+    private var peak = 0f
+
+    /** Returns the loudest level since the last call and starts over. */
+    fun takePeak(): Float = peak.also { peak = 0f }
+
+    /** The level a block must reach right now to count as speech. */
+    val speechThreshold: Float get() = max(noise * config.speechFactor, config.minSpeechLevel)
+
     /** Feeds [count] samples; returns the finished pieces of speech (as floats -1..1), usually none. */
     fun feed(samples: ShortArray, count: Int = samples.size): List<FloatArray> {
         val done = mutableListOf<FloatArray>()
@@ -77,11 +95,12 @@ class SpeechSegmenter(private val config: SegmenterConfig = SegmenterConfig()) {
 
     private fun block(b: ShortArray): FloatArray? {
         val level = rms(b)
+        if (level > peak) peak = level
         val loud = level >= max(noise * config.speechFactor, config.minSpeechLevel)
 
         if (!inSpeech) {
-            // Learn the background only from quiet blocks
-            if (!loud) noise = noise * 0.95f + level * 0.05f
+            // Learn the background only from quiet blocks: down at once, up slowly
+            if (!loud) noise = if (level < noise) level else noise + (level - noise) * config.noiseRise
             preRoll.addLast(b)
             while (preRoll.size * config.blockMs > config.preRollMs + config.blockMs * config.startBlocks) preRoll.removeFirst()
             loudRun = if (loud) loudRun + 1 else 0

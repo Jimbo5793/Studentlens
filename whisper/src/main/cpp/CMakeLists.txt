@@ -5,12 +5,15 @@ project(whisper_jni C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 
-# Whisper is unusably slow without optimisation, so it is always optimised,
-# also in the app's debug build.
+# Whisper is unusably slow without optimisation (measured: a 3-second sentence
+# took over 30 s), so it is always optimised, also in the app's debug build.
+# The Android toolchain sets its own per-build-type flags as normal variables,
+# which hide cache entries, so the options are added directly as well.
 foreach(lang C CXX)
-    set(CMAKE_${lang}_FLAGS_DEBUG "-O3 -DNDEBUG" CACHE STRING "" FORCE)
-    set(CMAKE_${lang}_FLAGS_RELEASE "-O3 -DNDEBUG" CACHE STRING "" FORCE)
+    set(CMAKE_${lang}_FLAGS_DEBUG "-O3 -DNDEBUG")
+    set(CMAKE_${lang}_FLAGS_RELEASE "-O3 -DNDEBUG")
 endforeach()
+add_compile_options(-O3 -DNDEBUG)
 
 # Static libraries linked into one .so; no tests, examples or tools
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
