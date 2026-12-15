@@ -72,6 +72,22 @@
                 android:textSize="12sp"
                 android:visibility="gone" />
 
+            <!-- Short messages that also flash in the glasses (gestures, focus results), for when they're not worn -->
+            <TextView
+                android:id="@+id/flashText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/hud_card"
+                android:fontFamily="monospace"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="6dp"
+                android:textColor="#00FF66"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
             <TextView
                 android:id="@+id/debugText"
                 android:layout_width="wrap_content"

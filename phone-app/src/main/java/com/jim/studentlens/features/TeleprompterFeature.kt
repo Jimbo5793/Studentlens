@@ -131,7 +131,8 @@ class TeleprompterFeature(
     }
 
     /** How far the text can scroll in the glasses (as wrapped there); a generous limit without glasses. */
-    private fun maxScroll(): Int = hud.panelMaxScroll ?: MAX_SCROLL
+    /** How far the text can scroll: as wrapped in the glasses, or on the phone when they're not connected. */
+    private fun maxScroll(): Int = hud.panelMaxScroll ?: panel.maxScrollLines()
 
     private fun openFile() {
         open.launch(arrayOf(PPTX_MIME, "application/octet-stream"))
@@ -180,6 +181,9 @@ class TeleprompterFeature(
             val lines = slide.prompt.ifEmpty { listOf("(no text on this slide)") }
             hud.setPanel(header, lines, scroll)
             panel.set(key, header + "\n" + lines.joinToString("\n"))
+            // The phone's box follows the scrolling too (its lines wrap differently, so in proportion)
+            val glassesMax = hud.panelMaxScroll
+            panel.scrollToLine(if (glassesMax == null) scroll else scroll * panel.maxScrollLines() / glassesMax.coerceAtLeast(1))
         }
         onChanged()
     }

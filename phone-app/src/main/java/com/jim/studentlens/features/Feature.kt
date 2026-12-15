@@ -59,4 +59,19 @@ class PhonePanel(private val view: TextView) {
         view.text = sections.values.joinToString("\n\n")
         view.visibility = if (sections.isEmpty()) View.GONE else View.VISIBLE
     }
+
+    /** How many lines the text can scroll (0 = it all fits, or not laid out yet). */
+    fun maxScrollLines(): Int {
+        val layout = view.layout ?: return 0
+        val visible = (view.height - view.totalPaddingTop - view.totalPaddingBottom) / view.lineHeight.coerceAtLeast(1)
+        return (layout.lineCount - visible).coerceAtLeast(0)
+    }
+
+    /** Scrolls so that line [line] is at the top (after the text has been laid out). */
+    fun scrollToLine(line: Int) {
+        view.post {
+            val layout = view.layout ?: return@post
+            view.scrollTo(0, layout.getLineTop(line.coerceIn(0, maxScrollLines())))
+        }
+    }
 }

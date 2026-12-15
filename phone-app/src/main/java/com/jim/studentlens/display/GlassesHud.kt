@@ -101,9 +101,13 @@ class GlassesHud(private val context: Context) : Display {
         overlay?.setMarkers(markers, frameWidth, frameHeight, durationMs)
     }
 
-    /** A short message under the status line. Call on the main thread. */
+    /** Also told about every [flash] (the phone shows them too). Called on the main thread. */
+    var onFlash: ((text: String, durationMs: Long) -> Unit)? = null
+
+    /** A short message under the status line (and on the phone). Call on the main thread. */
     fun flash(text: String, durationMs: Long = 3000) {
         overlay?.flash(text, durationMs)
+        onFlash?.invoke(text, durationMs)
     }
 
     /** See GlassesOverlayView.setAlignment. Call on the main thread. */

@@ -141,6 +141,15 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, if (connected) "Glasses display connected" else "Glasses display disconnected", Toast.LENGTH_SHORT).show()
         }
         glassesHud.start()
+        // Messages flashed in the glasses also show on the phone, e.g. while testing without the glasses
+        val flashText = findViewById<TextView>(R.id.flashText)
+        val hideFlash = Runnable { flashText.visibility = View.GONE }
+        glassesHud.onFlash = { text, ms ->
+            flashText.text = text
+            flashText.visibility = View.VISIBLE
+            flashText.removeCallbacks(hideFlash)
+            flashText.postDelayed(hideFlash, ms)
+        }
 
         pipeline = RecognitionPipeline(
             camera, OpenSourceMatcher(this), BothDisplays(screen, glassesHud, RecognitionLog(diagnostics::log)), config,
