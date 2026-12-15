@@ -127,6 +127,11 @@ SpeechResult hearSpeech(SpeechEngine *engine, const float *samples, int n,
         // Highest detector score; the teacher's language (first) if the detector failed
         int top = 0; // also when there is only one candidate
         for (int i = 1; i < (int) result.detector.size(); i++) if (result.detector[i] > result.detector[top]) top = i;
+        // A preferred language stays unless the detector is clearly sure of another
+        for (int i = 0; i < (int) languages.size(); i++) {
+            if (languages[i] == options.prefer && i != top && i < (int) result.detector.size() &&
+                result.detector[top] < options.overrideScore) top = i;
+        }
         result.candidates.push_back(transcribeAs(ctx, samples, n, languages[top], options));
         result.best = result.candidates[0].tokens > 0 ? 0 : -1;
     } else {

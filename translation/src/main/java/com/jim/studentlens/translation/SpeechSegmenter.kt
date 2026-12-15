@@ -76,6 +76,9 @@ class SpeechSegmenter(private val config: SegmenterConfig = SegmenterConfig()) {
     /** Returns the loudest level since the last call and starts over. */
     fun takePeak(): Float = peak.also { peak = 0f }
 
+    /** True while a piece of speech is being collected (someone is talking). */
+    val isHearingSpeech: Boolean get() = inSpeech
+
     /** The level a block must reach right now to count as speech. */
     val speechThreshold: Float get() = max(noise * config.speechFactor, config.minSpeechLevel)
 

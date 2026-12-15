@@ -52,7 +52,7 @@ Java_com_jim_studentlens_whisper_WhisperEngine_nativeFree(JNIEnv *, jclass, jlon
 // Returns [language, text, meanProb, meanLogProb, detector ("en=0.91,ru=0.08,…"), ms, detectorMs], or null.
 JNIEXPORT jobjectArray JNICALL
 Java_com_jim_studentlens_whisper_WhisperEngine_nativeHear(
-        JNIEnv *env, jclass, jlong handle, jfloatArray audio, jobjectArray languages, jint threads) {
+        JNIEnv *env, jclass, jlong handle, jfloatArray audio, jobjectArray languages, jstring prefer, jint threads) {
     auto *h = reinterpret_cast<Handle *>(handle);
     if (h == nullptr || h->engine == nullptr) return nullptr;
 
@@ -71,6 +71,11 @@ Java_com_jim_studentlens_whisper_WhisperEngine_nativeHear(
 
     SpeechOptions options;
     options.threads = threads;
+    if (prefer != nullptr) {
+        const char *p = env->GetStringUTFChars(prefer, nullptr);
+        options.prefer = p;
+        env->ReleaseStringUTFChars(prefer, p);
+    }
     const SpeechResult r = hearSpeech(h->engine, samples.data(), n, langs, options);
     if (!r.ok) return nullptr;
 

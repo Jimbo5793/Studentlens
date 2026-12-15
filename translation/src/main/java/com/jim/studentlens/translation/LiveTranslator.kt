@@ -34,6 +34,10 @@ import kotlin.concurrent.thread
  *     -> TranscriptFilter (noise, loops, own speech or someone else's)
  *     -> ML Kit translation -> [Event]s (subtitles), optionally read aloud
  *
+ * Talk-back ([Settings.talkBack]): the teacher's own sentences are collected
+ * until they have finished answering (TalkBack), then translated in one go into
+ * the chosen language – or that of whoever spoke to them last – and spoken.
+ *
  * The app shows the events; everything else happens here. Before [start], the
  * Whisper model must be downloaded (WhisperModel.download) and the microphone
  * permission granted. Audio lives only until transcribed – unless test-clip
@@ -51,8 +55,8 @@ class LiveTranslator(private val context: Context, private val log: (String) -> 
         val mine: Language,
         /** Languages to listen for, [mine] included (all three, or a pair). */
         val candidates: List<Language>,
-        /** Translate the teacher's own words into this for listeners and read them aloud (null = off). */
-        val listeners: Language?,
+        /** Speak the teacher's answers back in this language, once each answer is complete. */
+        val talkBack: TalkBackTarget,
         /** Read translations aloud to the teacher. */
         val readAloud: Boolean,
         val model: WhisperModel,
@@ -84,9 +88,25 @@ class LiveTranslator(private val context: Context, private val log: (String) -> 
     @Volatile private var listening = false
     /** Set while our own voice speaks, so it isn't heard and translated again. */
     @Volatile private var speaking = false
+    /** Someone is talking right now / a piece is being recognised: an answer may not be complete yet. */
+    @Volatile private var hearingSpeech = false
+    @Volatile private var recognising = false
+    private val talkBack = TalkBack()
+    /** Whoever last spoke to the teacher (for talk-back to "the last speaker"). */
+    private var lastSpeaker: Language? = null
+    private val talkBackCheck = object : Runnable {
+        override fun run() {
+            val s = settings ?: return
+            if (!listening) return
+            val busy = hearingSpeech || recognising || pieces.isNotEmpty()
+            talkBack.takeIfDone(SystemClock.elapsedRealtime(), busy)?.let { speakAnswer(s, it) }
+            main.postDelayed(this, TALK_BACK_CHECK_MS)
+        }
+    }
     private var recorder: Thread? = null
     private var worker: Thread? = null
-    private val pieces = LinkedBlockingDeque<Piece>()
+    /** Pieces waiting for Whisper, with when each ended (SystemClock.elapsedRealtime). */
+    private val pieces = LinkedBlockingDeque<Pair<Piece, Long>>()
     private val translators = HashMap<Pair<Language, Language>, Translator>()
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -99,10 +119,15 @@ class LiveTranslator(private val context: Context, private val log: (String) -> 
         isRunning = true
         val thisRun = ++run
         emit(Event.Status("PREPARING"))
-        if (settings.readAloud || settings.listeners != null) startTts()
+        if (settings.readAloud || settings.talkBack != TalkBackTarget.Off) startTts()
         // Translation models first (downloaded once), then listen
+        val answerLanguages = when (val t = settings.talkBack) {
+            TalkBackTarget.Off -> emptyList()
+            is TalkBackTarget.To -> listOf(t.language)
+            TalkBackTarget.LastSpeaker -> settings.candidates
+        }.filter { it != settings.mine }
         val pairs = settings.candidates.filter { it != settings.mine }.map { it to settings.mine } +
-            listOfNotNull(settings.listeners?.takeIf { it != settings.mine }?.let { settings.mine to it })
+            answerLanguages.map { settings.mine to it }
         var remaining = pairs.size
         if (remaining == 0) return listen(settings)
         for (pair in pairs) {
@@ -116,9 +141,17 @@ class LiveTranslator(private val context: Context, private val log: (String) -> 
         }
     }
 
+    /** Talk-back: speak what the teacher has said so far now, without waiting for the pause. */
+    fun answerNow() {
+        val s = settings ?: return
+        talkBack.takeNow()?.let { speakAnswer(s, it) } ?: emit(Event.Problem("Nothing to say back yet", fatal = false))
+    }
+
     fun stop() {
         run++
         listening = false
+        main.removeCallbacks(talkBackCheck)
+        talkBack.clear()
         recorder?.interrupt()
         worker?.interrupt()
         recorder = null
@@ -141,6 +174,7 @@ class LiveTranslator(private val context: Context, private val log: (String) -> 
     private fun listen(s: Settings) {
         listening = true
         pieces.clear()
+        if (s.talkBack != TalkBackTarget.Off) main.postDelayed(talkBackCheck, TALK_BACK_CHECK_MS)
         emit(Event.Status("LOADING"))
         val file = s.model.file(context.filesDir)
         worker = thread(name = "whisper") { recognise(s, file) }
@@ -176,6 +210,7 @@ class LiveTranslator(private val context: Context, private val log: (String) -> 
                     lastReport = now
                     found = 0
                 }
+                hearingSpeech = segmenter.isHearingSpeech
                 if (n <= 0) continue
                 if (speaking) {
                     segmenter.flush() // what our own voice started
@@ -185,7 +220,7 @@ class LiveTranslator(private val context: Context, private val log: (String) -> 
                     found++
                     // Keep up: if recognition falls behind, the oldest waiting piece is dropped
                     while (pieces.size >= MAX_WAITING) pieces.pollFirst()
-                    pieces.offerLast(piece)
+                    pieces.offerLast(piece to SystemClock.elapsedRealtime())
                 }
             }
         } finally {
@@ -216,16 +251,20 @@ class LiveTranslator(private val context: Context, private val log: (String) -> 
         var lastLanguage: Language? = null
         try {
             while (listening) {
-                val piece = try {
+                val (piece, endedAt) = try {
                     pieces.pollFirst(500, TimeUnit.MILLISECONDS)
                 } catch (e: InterruptedException) {
                     break
                 } ?: continue
+                recognising = true
                 s.clipLabel?.let { label -> saveClip(label, ++clipNumber, piece.audio) }
-                // The rest of a sentence that was cut keeps the sentence's language (same speaker);
-                // short remainders were the ones the detector got wrong on the phone
-                val asked = lastLanguage?.takeIf { piece.continued }?.let { listOf(it.whisper) } ?: languages
-                val heard = engine.hear(piece.audio, asked) ?: continue
+                // The rest of a sentence that was cut prefers the sentence's language (short remainders
+                // were misjudged on the phone), but a clear change still counts: with people talking
+                // non-stop, forcing it locked onto English and swallowed a Russian question
+                val prefer = lastLanguage?.takeIf { piece.continued }?.whisper
+                val heard = engine.hear(piece.audio, languages, prefer)
+                recognising = false
+                if (heard == null) continue
                 val language = Language.ofWhisper(heard.language)
                 lastLanguage = language
                 val decision = TranscriptFilter.decide(language, heard.text, heard.wordConfidence, s.mine)
@@ -234,7 +273,7 @@ class LiveTranslator(private val context: Context, private val log: (String) -> 
                     heard.wordConfidence, heard.detector.entries.joinToString { "${it.key} %.2f".format(Locale.US, it.value) },
                     decision::class.simpleName))
                 if (s.logText) log("translation: text \"${heard.text}\"")
-                main.post { act(s, decision) }
+                main.post { act(s, decision, endedAt) }
             }
         } finally {
             engine.close()
@@ -254,22 +293,43 @@ class LiveTranslator(private val context: Context, private val log: (String) -> 
 
     // ---------- What to do with it ----------
 
-    private fun act(s: Settings, decision: Decision) {
+    private fun act(s: Settings, decision: Decision, endedAt: Long) {
         if (!listening) return
         when (decision) {
             is Decision.Drop -> Unit
-            is Decision.Foreign -> translate(decision.language to s.mine, decision.text) { translated ->
-                emit(Event.Subtitle("${decision.language.tag} › $translated"))
-                if (s.readAloud) speak(translated, s.mine)
-            }
-            is Decision.Own -> {
-                val listeners = s.listeners ?: return
-                if (listeners == s.mine) return
-                translate(s.mine to listeners, decision.text) { translated ->
-                    emit(Event.Subtitle("YOU › ${listeners.tag}: $translated"))
-                    speak(translated, listeners)
+            is Decision.Foreign -> {
+                lastSpeaker = decision.language
+                // An answer is what the teacher says after this; anything before it wasn't one
+                // (found on the phone: room chatter before a question was spoken back as an "answer")
+                talkBack.clear()
+                translate(decision.language to s.mine, decision.text) { translated ->
+                    emit(Event.Subtitle("${decision.language.tag} › $translated"))
+                    if (s.readAloud) speak(translated, s.mine)
                 }
             }
+            is Decision.Own -> {
+                if (s.talkBack == TalkBackTarget.Off) return
+                talkBack.addOwn(decision.text, endedAt)
+                emit(Event.Subtitle("YOU › … ${decision.text}"))
+            }
+        }
+    }
+
+    /** The teacher's complete answer: translated in one go and spoken. */
+    private fun speakAnswer(s: Settings, answer: String) {
+        val target = when (val t = s.talkBack) {
+            TalkBackTarget.Off -> return
+            is TalkBackTarget.To -> t.language
+            TalkBackTarget.LastSpeaker -> lastSpeaker ?: run {
+                emit(Event.Problem("Nobody has spoken to you yet – choose a talk-back language", fatal = false))
+                return
+            }
+        }
+        if (target == s.mine) return
+        log("translation: answer of ${answer.length} characters → ${target.tag}")
+        translate(s.mine to target, answer) { translated ->
+            emit(Event.Subtitle("YOU › ${target.tag}: $translated"))
+            speak(translated, target)
         }
     }
 
@@ -328,5 +388,6 @@ class LiveTranslator(private val context: Context, private val log: (String) -> 
         /** Pieces waiting for Whisper; beyond this the oldest is dropped so subtitles stay current. */
         const val MAX_WAITING = 3
         const val LEVEL_REPORT_MS = 5000L
+        const val TALK_BACK_CHECK_MS = 250L
     }
 }

@@ -18,6 +18,7 @@ import com.jim.studentlens.translation.Language
 import com.jim.studentlens.translation.LiveTranslator
 import com.jim.studentlens.translation.LiveTranslator.Event
 import com.jim.studentlens.translation.LiveTranslator.Microphone
+import com.jim.studentlens.translation.TalkBackTarget
 import com.jim.studentlens.whisper.WhisperModel
 import kotlin.concurrent.thread
 
@@ -26,6 +27,9 @@ import kotlin.concurrent.thread
  * download, and showing what the translation module ([LiveTranslator]) hears –
  * subtitles at the bottom of the glasses and on the phone. All the listening,
  * recognising and translating happens in the translation module.
+ *
+ * Talk-back: the teacher's answer is collected until they have finished, then
+ * spoken in the chosen language (or that of whoever spoke to them last).
  *
  * Keeps the phone screen on while listening: Android gives an app silence
  * instead of sound once the screen turns off (measured on the phone).
@@ -66,9 +70,23 @@ class TranslationFeature(
         get() = prefs.getString("candidates", null)?.split(',')?.mapNotNull { n -> Language.entries.find { it.name == n } }
             ?.takeIf { it.size >= 2 } ?: Language.entries
         set(v) = prefs.edit().putString("candidates", v.joinToString(",") { it.name }).apply()
-    private var listeners: Language?
-        get() = prefs.getString("listeners", null)?.let { n -> Language.entries.find { it.name == n } }
-        set(v) = prefs.edit().putString("listeners", v?.name).apply()
+    /** Saved as "off", "last" or a language name. */
+    private var talkBack: TalkBackTarget
+        get() = when (val v = prefs.getString("talk_back", "off")) {
+            "last" -> TalkBackTarget.LastSpeaker
+            else -> Language.entries.find { it.name == v }?.let { TalkBackTarget.To(it) } ?: TalkBackTarget.Off
+        }
+        set(v) = prefs.edit().putString("talk_back", when (v) {
+            TalkBackTarget.Off -> "off"
+            TalkBackTarget.LastSpeaker -> "last"
+            is TalkBackTarget.To -> v.language.name
+        }).apply()
+
+    private fun TalkBackTarget.label() = when (this) {
+        TalkBackTarget.Off -> "off"
+        TalkBackTarget.LastSpeaker -> "the last speaker's language"
+        is TalkBackTarget.To -> language.label
+    }
     private var readAloud: Boolean
         get() = prefs.getBoolean("read_aloud", false)
         set(v) = prefs.edit().putBoolean("read_aloud", v).apply()
@@ -124,10 +142,10 @@ class TranslationFeature(
         return "TRANSLATE → ${mine.tag} ($langs) · $state" + (clipLabel?.let { " · REC ${it.uppercase()} $clipsSaved" } ?: "")
     }
 
-    override fun actions(): List<Pair<String, () -> Unit>> = listOf(
+    override fun actions(): List<Pair<String, () -> Unit>> = listOfNotNull(
         "My language: ${mine.label} (change)" to ::chooseMine,
         "Listen for: ${if (candidates.size == 3) "all three" else candidates.joinToString(" + ") { it.label }} (change)" to ::chooseCandidates,
-        "Speak my words for listeners in: ${listeners?.label ?: "off"} (change)" to ::chooseListeners,
+        "Talk back in: ${talkBack.label()} (change)" to ::chooseTalkBack,
         "Read translations aloud to me: ${if (readAloud) "on" else "off"} (change)" to { readAloud = !readAloud; restart() },
         "Speech model: ${model.label} (change)" to ::chooseModel,
         "Microphone: ${if (microphone == Microphone.GLASSES) "glasses" else "phone"} (change)" to {
@@ -143,6 +161,7 @@ class TranslationFeature(
                 onChanged()
             } else begin()
         },
+        if (talkBack != TalkBackTarget.Off) "Speak my answer now" to { translator.answerNow() } else null,
         (if (clipLabel == null) "Record test clips…" else "Stop recording test clips ($clipsSaved saved)") to ::toggleClips,
     )
 
@@ -160,7 +179,7 @@ class TranslationFeature(
             LiveTranslator.Settings(
                 mine = mine,
                 candidates = candidates,
-                listeners = listeners,
+                talkBack = talkBack,
                 readAloud = readAloud,
                 model = model,
                 microphone = microphone,
@@ -249,7 +268,7 @@ class TranslationFeature(
                 d.dismiss()
                 mine = all[i]
                 if (mine !in candidates) candidates = Language.entries
-                if (listeners == mine) listeners = null
+                if ((talkBack as? TalkBackTarget.To)?.language == mine) talkBack = TalkBackTarget.Off
                 restart()
             }
             .show()
@@ -269,13 +288,17 @@ class TranslationFeature(
             .show()
     }
 
-    private fun chooseListeners() {
-        val choices = listOf<Language?>(null) + Language.entries.filter { it != mine }
+    /** Talk-back: my answer, once I have finished, spoken back in this language. */
+    private fun chooseTalkBack() {
+        val choices = listOf(TalkBackTarget.Off, TalkBackTarget.LastSpeaker) +
+            Language.entries.filter { it != mine }.map { TalkBackTarget.To(it) }
+        val labels = listOf("Off", "Whoever spoke to me last") + Language.entries.filter { it != mine }.map { it.label }
         AlertDialog.Builder(activity)
-            .setTitle("Translate what I say for listeners into…")
-            .setSingleChoiceItems(choices.map { it?.label ?: "Off" }.toTypedArray(), choices.indexOf(listeners)) { d, i ->
+            .setTitle("Talk back: when I've finished answering, say it in…")
+            .setSingleChoiceItems(labels.toTypedArray(), choices.indexOf(talkBack)) { d, i ->
                 d.dismiss()
-                listeners = choices[i]
+                talkBack = choices[i]
+                if (talkBack != TalkBackTarget.Off) toast("Answer normally; about 2 seconds after you stop, it is spoken in ${talkBack.label()}")
                 restart()
             }
             .show()
