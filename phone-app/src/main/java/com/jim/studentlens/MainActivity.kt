@@ -289,6 +289,9 @@ class MainActivity : ComponentActivity() {
         settings.cameraChoice = choice
         camera.select(choice)
         screen.setMirrored(choice == PhoneCamera.Choice.FRONT)
+        // The glasses camera's wide image is shown whole on the upright phone (cropping it was grainy)
+        screen.setFit(choice == PhoneCamera.Choice.GLASSES)
+        findViewById<HeatmapView>(R.id.heatmap).fit = choice == PhoneCamera.Choice.GLASSES
     }
 
     // ---------- Settings ----------

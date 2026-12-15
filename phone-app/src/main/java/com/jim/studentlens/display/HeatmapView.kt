@@ -35,6 +35,13 @@ class HeatmapView @JvmOverloads constructor(context: Context, attrs: AttributeSe
             invalidate()
         }
 
+    /** As FaceOverlayView.fit: the camera image fitted inside the view instead of filling it. */
+    var fit = false
+        set(value) {
+            field = value
+            invalidate()
+        }
+
     private var grid: HeatGrid? = null
     private var frameWidth = 4
     private var frameHeight = 3
@@ -92,7 +99,8 @@ class HeatmapView @JvmOverloads constructor(context: Context, attrs: AttributeSe
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val g = grid ?: return
-        val scale = max(width.toFloat() / frameWidth, height.toFloat() / frameHeight)
+        val scale = if (fit) minOf(width.toFloat() / frameWidth, height.toFloat() / frameHeight)
+        else max(width.toFloat() / frameWidth, height.toFloat() / frameHeight)
         val left = (width - frameWidth * scale) / 2f
         val top = (height - frameHeight * scale) / 2f
         val cellW = frameWidth * scale / g.columns
@@ -120,7 +128,8 @@ class HeatmapView @JvmOverloads constructor(context: Context, attrs: AttributeSe
         }
 
         if (SystemClock.elapsedRealtime() < markersUntilMs && markerFrameW > 0) {
-            val ms = max(width.toFloat() / markerFrameW, height.toFloat() / markerFrameH)
+            val ms = if (fit) minOf(width.toFloat() / markerFrameW, height.toFloat() / markerFrameH)
+            else max(width.toFloat() / markerFrameW, height.toFloat() / markerFrameH)
             val ml = (width - markerFrameW * ms) / 2f
             val mt = (height - markerFrameH * ms) / 2f
             for (m in markers) {

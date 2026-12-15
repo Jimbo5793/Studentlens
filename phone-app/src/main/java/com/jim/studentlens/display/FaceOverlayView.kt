@@ -10,6 +10,7 @@ import android.view.View
 import android.graphics.Typeface
 import com.jim.studentlens.recognition.TrackedFace
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Transparent view that sits on top of the camera preview and draws a
@@ -61,6 +62,12 @@ class FaceOverlayView(context: Context, attrs: AttributeSet?) : View(context, at
     private var frameWidth = 1
     private var frameHeight = 1
 
+    /**
+     * True: the camera image is fitted inside the view (the glasses camera's preview);
+     * false: it fills the view, cropped (PreviewView's FILL_CENTER, the phone cameras).
+     */
+    var fit = false
+
     fun setFaces(faces: List<TrackedFace>, primary: TrackedFace?, frameWidth: Int, frameHeight: Int) {
         this.faces = faces
         this.primary = primary
@@ -71,7 +78,8 @@ class FaceOverlayView(context: Context, attrs: AttributeSet?) : View(context, at
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val scale = max(width.toFloat() / frameWidth, height.toFloat() / frameHeight)
+        val scale = if (fit) min(width.toFloat() / frameWidth, height.toFloat() / frameHeight)
+        else max(width.toFloat() / frameWidth, height.toFloat() / frameHeight)
         val offsetX = (width - frameWidth * scale) / 2f
         val offsetY = (height - frameHeight * scale) / 2f
 

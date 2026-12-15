@@ -51,6 +51,12 @@ class PhoneScreen(
         debugText.visibility = if (enabled) View.VISIBLE else View.GONE
     }
 
+    /** The glasses camera's preview shows the whole image (fitted), so the boxes must be mapped the same way. Call on the UI thread. */
+    fun setFit(fit: Boolean) {
+        overlay.fit = fit
+        overlay.invalidate()
+    }
+
     /** The front-camera preview is mirrored, so the boxes must be mirrored too. Call on the UI thread. */
     fun setMirrored(mirrored: Boolean) {
         overlay.mirrored = mirrored

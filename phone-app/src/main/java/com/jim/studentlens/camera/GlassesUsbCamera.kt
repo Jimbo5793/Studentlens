@@ -273,12 +273,17 @@ class GlassesUsbCamera(
         override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
     }
 
-    /** Crop to fill the view (like PreviewView's FILL_CENTER), so FaceOverlayView's boxes line up. */
+    /**
+     * Shows the whole camera image, fitted inside the view (bars above and below on
+     * an upright phone). Filling the view instead cropped the wide image to its middle
+     * third and blew that up: about 440 of 1280 pixels across – grainy.
+     * FaceOverlayView maps boxes the same way (its fit mode, see PhoneScreen.setFit).
+     */
     private fun fitPreview() {
         val vw = preview.width.toFloat()
         val vh = preview.height.toFloat()
         if (vw == 0f || vh == 0f || frameWidth == 0) return
-        val scale = max(vw / frameWidth, vh / frameHeight)
+        val scale = minOf(vw / frameWidth, vh / frameHeight)
         preview.setTransform(Matrix().apply {
             setScale(frameWidth * scale / vw, frameHeight * scale / vh, vw / 2f, vh / 2f)
         })
