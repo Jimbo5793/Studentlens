@@ -46,6 +46,31 @@ data class RecognitionConfig(
     /** ...once this has happened on at least this many checks (one bad frame is not enough). */
     val reviewMinChecks: Int = 3,
 
+    // --- Snapshot attendance: high-resolution room photos (see SnapshotAnalyzer) ---
+    /** While attendance is on, a photo is taken at a random moment between these two waits. */
+    val snapshotMinIntervalMs: Long = 20_000,
+    val snapshotMaxIntervalMs: Long = 60_000,
+    /** The photo is searched for faces in tiles of at most this size (pixels)... */
+    val snapshotTileSize: Int = 1100,
+    /** ...overlapping by this fraction, so a face on a border is whole in one tile. */
+    val snapshotTileOverlap: Float = 0.25f,
+    /**
+     * A photo is one look, not several frames in a row, so it needs a higher
+     * score than live attendance to mark someone present (plus the usual margin).
+     */
+    val snapshotStrictScore: Float = 0.70f,
+
+    // --- Why a face failed (heat map, snapshot markers; see FaceIssues) ---
+    /** Faces narrower than this (pixels) are "too far" to recognise reliably. */
+    val issueMinFacePx: Int = 48,
+    /** Mean grey level of the face (0–255) below which it is "too dark", above which "too bright". */
+    val issueDarkBelow: Float = 60f,
+    val issueBrightAbove: Float = 210f,
+    /** Standard deviation of the face's grey levels below which the light is "flat". */
+    val issueFlatBelow: Float = 18f,
+    /** Head tilted up/down more than this is "turned away" (left/right uses recognitionMaxYawDegrees). */
+    val issueMaxPitchDegrees: Float = 30f,
+
     // --- Several faces at once (see MultiFaceRecognizer) ---
     /** Faces turned into templates per frame; the others wait their turn, so the frame rate stays up. */
     val maxFacesPerFrame: Int = 2,
@@ -103,6 +128,20 @@ data class RecognitionConfig(
     val tiltMinDegrees: Float = 8f,
     val tiltMaxDegrees: Float = 30f,
 ) {
+    /** The limits for naming why a face failed; [strictScore] is the score that would have counted. */
+    fun issueLimits(strictScore: Float) = com.jim.studentlens.snapshot.IssueLimits(
+        minFacePx = issueMinFacePx,
+        darkBelow = issueDarkBelow,
+        brightAbove = issueBrightAbove,
+        flatBelow = issueFlatBelow,
+        blurBelow = minSharpness,
+        maxYawDegrees = recognitionMaxYawDegrees,
+        maxPitchDegrees = issueMaxPitchDegrees,
+        strictScore = strictScore,
+        reviewMinScore = reviewMinScore,
+        minMargin = minMargin,
+    )
+
     /** The settings for [mode]: class mode uses the lower class threshold. */
     fun forMode(mode: RecognitionMode): RecognitionConfig = when (mode) {
         is RecognitionMode.Class -> copy(matchThreshold = classMatchThreshold)

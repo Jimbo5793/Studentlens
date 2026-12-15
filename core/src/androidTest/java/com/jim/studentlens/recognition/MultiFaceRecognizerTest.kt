@@ -229,7 +229,7 @@ class MultiFaceRecognizerTest {
     fun everyCheckIsReportedWithItsRunnerUp() {
         templates[2] = vector(1f, 0.95f) // Anna, nearly Ben
         val r = MultiFaceRecognizer(config)
-        val check = r.frame(middle).checks.single()
+        val check = r.frame(middle).checks.single().decision
         assertEquals("Anna", check.best!!.student.details.name)
         assertEquals("Ben", check.runnerUp!!.student.details.name)
     }

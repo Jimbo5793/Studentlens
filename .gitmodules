@@ -1,0 +1,4 @@
+[submodule "whisper/src/main/cpp/whisper.cpp"]
+	path = whisper/src/main/cpp/whisper.cpp
+	url = https://github.com/ggml-org/whisper.cpp
+	shallow = true

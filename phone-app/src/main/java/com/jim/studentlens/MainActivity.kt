@@ -35,6 +35,13 @@ import com.jim.studentlens.enrolment.Enrolment
 import com.jim.studentlens.enrolment.MultiCaptureEnrolment
 import com.jim.studentlens.enrolment.PhotoLoader
 import com.jim.studentlens.enrolment.SinglePhotoEnrolment
+import com.jim.studentlens.features.FeatureSwitcher
+import com.jim.studentlens.features.HeatmapFeature
+import com.jim.studentlens.features.PhonePanel
+import com.jim.studentlens.features.TeleprompterFeature
+import com.jim.studentlens.features.TranslationFeature
+import com.jim.studentlens.display.HeatmapView
+import com.jim.studentlens.gestures.HandGestures
 import com.jim.studentlens.recognition.OpenSourceMatcher
 import com.jim.studentlens.recognition.RecognitionPipeline
 import com.jim.studentlens.recognition.TemplateLearner
@@ -51,7 +58,8 @@ import kotlin.concurrent.thread
  *  - decides which CameraSource, FaceMatcher and Display implementations are
  *    used (the only place in the app that does),
  *  - runs the phone UI: enrolment, student list, camera choice, settings,
- *    mode and attendance (see ModeAndAttendance),
+ *    mode and attendance (see ModeAndAttendance), and the modes that run
+ *    alongside face recognition (see FeatureSwitcher),
  *  - shows the student card on the Rokid glasses when they are plugged in
  *    (their screen is an external display, their camera a USB camera).
  */
@@ -68,6 +76,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var attendanceStore: AttendanceStore
     private lateinit var modes: ModeAndAttendance
     private lateinit var accuracy: AccuracyCheck
+    private lateinit var switcher: FeatureSwitcher
     private var started = false
 
     /** Enrolment currently using the camera (single capture or multi-capture). */
@@ -146,8 +155,29 @@ class MainActivity : ComponentActivity() {
         attendanceStore.loadProblem?.let { showLoadProblem(it) }
         val modeChip = findViewById<TextView>(R.id.modeChip)
         val attendanceButton = findViewById<Button>(R.id.attendanceButton)
-        modes = ModeAndAttendance(this, settings, store, attendanceStore, pipeline, glassesHud, diagnostics, modeChip, attendanceButton)
+        modes = ModeAndAttendance(this, settings, store, attendanceStore, pipeline, glassesHud, diagnostics, modeChip,
+            attendanceButton, camera, config)
+        modes.isEnrolling = { cameraEnrolment != null }
         modes.start()
+
+        // Modes alongside face recognition: shared blocks (frames, glasses, phone panel, gestures) handed in
+        val panel = PhonePanel(findViewById(R.id.featurePanel))
+        val gestures = HandGestures(this)
+        pipeline.onFrameProcessed = gestures::onFrame
+        val refresh = { if (::switcher.isInitialized) switcher.refresh() }
+        val heatmap = HeatmapFeature(this, pipeline, glassesHud, findViewById<HeatmapView>(R.id.heatmap), diagnostics, refresh,
+            takeSnapshot = { modes.takeSnapshot(manual = true) })
+        modes.onSnapshot = heatmap::onSnapshot
+        switcher = FeatureSwitcher(
+            this,
+            listOf(
+                TeleprompterFeature(this, glassesHud, panel, diagnostics, refresh),
+                TranslationFeature(this, glassesHud, panel, diagnostics, refresh),
+                heatmap,
+            ),
+            gestures, glassesHud, findViewById(R.id.featureLine), diagnostics,
+        )
+        switcher.start()
         modeChip.setOnClickListener { modes.chooseMode() }
         accuracy = AccuracyCheck(this, store, pipeline, diagnostics)
         // Accuracy measurement started over USB (see AccuracyCheck)
@@ -184,6 +214,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        modes.release()
+        switcher.release()
         glassesHud.stop()
         diagnostics.stop()
         if (started) pipeline.stop()
@@ -212,6 +244,7 @@ class MainActivity : ComponentActivity() {
     /** Everything that isn't needed during a lecture lives here, to keep the screen clear. */
     private fun showMenu(anchor: View) {
         PopupMenu(this, anchor).apply {
+            menu.add("Modes…").setOnMenuItemClickListener { switcher.chooseModes(); true }
             menu.add("Students").setOnMenuItemClickListener { showStudentList(); true }
             menu.add("Camera").setOnMenuItemClickListener { chooseCamera(); true }
             menu.add("Attendance lists").setOnMenuItemClickListener { modes.showSessions(); true }

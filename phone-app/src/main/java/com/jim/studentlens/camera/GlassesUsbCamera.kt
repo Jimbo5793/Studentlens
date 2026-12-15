@@ -7,6 +7,8 @@ import android.graphics.SurfaceTexture
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.TextureView
@@ -33,6 +35,10 @@ import kotlin.math.max
  * Frames are handed on like CameraX does with KEEP_ONLY_LATEST: while one frame
  * is being processed, new ones are dropped, so results never lag behind.
  * The live image is shown in [preview], cropped to fill it like PreviewView.
+ *
+ * Snapshots ([takeSnapshot]): the camera is switched to its full resolution
+ * (3264x2448) for one picture and then back to the live size. Live frames
+ * pause for that moment (about a second).
  */
 class GlassesUsbCamera(
     private val context: Context,
@@ -51,6 +57,13 @@ class GlassesUsbCamera(
     /** Reused for every frame (only one is processed at a time) to avoid 5 MB of garbage per frame. */
     private var bitmap: Bitmap? = null
     private var sizeWarned = false
+    private val main = Handler(Looper.getMainLooper())
+    /** Sizes the camera offers, and the one used for live frames. */
+    private var sizes: List<Size> = emptyList()
+    private var liveSize: Size? = null
+    /** Set while a snapshot is being taken: receives the full-resolution picture. */
+    @Volatile private var snapshotTarget: ((Bitmap?) -> Unit)? = null
+    @Volatile private var snapshotSkip = 0
     private val processExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
     /** True when a USB video device (the glasses' camera) is plugged in. */
@@ -110,7 +123,9 @@ class GlassesUsbCamera(
             // The size given to openCamera() is ignored; it only takes effect this way
             val sizes = h.supportedSizeList
             Log.i(TAG, "Glasses camera sizes: $sizes")
+            this@GlassesUsbCamera.sizes = sizes.orEmpty()
             val picked = pickSize(sizes)
+            liveSize = picked
             picked?.let { h.setPreviewSize(it) }
             h.startPreview()
             // getPreviewSize() keeps reporting the old size after setPreviewSize(), so trust our pick
@@ -149,17 +164,80 @@ class GlassesUsbCamera(
 
     private val frameCallback = IFrameCallback { buffer -> onUsbFrame(buffer) }
 
+    /**
+     * Takes one picture at the camera's full resolution and switches back to the
+     * live size. [onDone] gets the picture (a new bitmap, the caller's to keep),
+     * or null if it failed; it is called on a background thread. Call on the main thread.
+     */
+    fun takeSnapshot(onDone: (Bitmap?) -> Unit) {
+        val h = helper
+        val full = sizes.filter { it.type == UVC_FRAME_MJPEG }.ifEmpty { sizes }.maxByOrNull { it.width * it.height }
+        val live = liveSize
+        if (h == null || full == null || live == null || snapshotTarget != null) {
+            onDone(null)
+            return
+        }
+        snapshotTarget = onDone
+        // The first frames after switching can be half-exposed or from the old setting
+        snapshotSkip = SNAPSHOT_SKIP_FRAMES
+        if (!switchTo(h, full)) {
+            snapshotTarget = null
+            switchTo(h, live)
+            onDone(null)
+            return
+        }
+        main.postDelayed({
+            // No picture in time: give up and go back to live frames
+            val pending = snapshotTarget ?: return@postDelayed
+            snapshotTarget = null
+            Log.w(TAG, "Glasses snapshot timed out")
+            helper?.let { switchTo(it, live) }
+            pending(null)
+        }, SNAPSHOT_TIMEOUT_MS)
+    }
+
+    /** Restarts the stream at [size]. Call on the main thread. */
+    private fun switchTo(h: CameraHelper, size: Size): Boolean = try {
+        h.stopPreview()
+        h.setPreviewSize(size)
+        frameWidth = size.width
+        frameHeight = size.height
+        h.startPreview()
+        h.setFrameCallback(frameCallback, UVCCamera.PIXEL_FORMAT_RGBX)
+        Log.i(TAG, "Glasses camera now ${size.width}x${size.height}")
+        true
+    } catch (e: Exception) {
+        Log.e(TAG, "Could not switch the glasses camera to ${size.width}x${size.height}", e)
+        false
+    }
+
     /** Called on the library's thread with RGBX bytes; copied before it returns. */
     private fun onUsbFrame(buffer: ByteBuffer) {
-        val target = onFrame ?: return
         val w = frameWidth
         val h = frameHeight
-        if (busy || w == 0 || h == 0) return
-        if (buffer.capacity() < w * h * 4) {
-            if (!sizeWarned) Log.e(TAG, "Glasses frame is ${buffer.capacity()} bytes, expected ${w}x$h RGBX – skipping frames")
+        if (w == 0 || h == 0) return
+        val expected = w * h * 4
+        // Around a size switch, frames of the old size can still arrive: skip them
+        if (buffer.capacity() < expected || buffer.capacity() > expected * 2) {
+            if (!sizeWarned && snapshotTarget == null) Log.e(TAG, "Glasses frame is ${buffer.capacity()} bytes, expected ${w}x$h RGBX – skipping frames")
             sizeWarned = true
             return
         }
+        snapshotTarget?.let { target ->
+            if (snapshotSkip-- > 0) return
+            snapshotTarget = null
+            val picture = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            buffer.rewind()
+            picture.copyPixelsFromBuffer(buffer)
+            // Drop frames until the camera is back at the live size (switchTo sets it)
+            frameWidth = 0
+            frameHeight = 0
+            main.post { helper?.let { hp -> liveSize?.let { switchTo(hp, it) } } }
+            processExecutor.execute { target(picture) }
+            return
+        }
+        val target = onFrame ?: return
+        if (busy) return
 
         val reused = bitmap?.takeIf { it.width == w && it.height == h }
             ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { bitmap = it }
@@ -231,5 +309,7 @@ class GlassesUsbCamera(
         const val PREFERRED_HEIGHT = 960
         /** UVC descriptor subtype of MJPEG frames, as reported in Size.type (5 = uncompressed). */
         const val UVC_FRAME_MJPEG = 7
+        const val SNAPSHOT_SKIP_FRAMES = 3
+        const val SNAPSHOT_TIMEOUT_MS = 5000L
     }
 }

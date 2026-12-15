@@ -39,6 +39,11 @@ class AppSettings(context: Context) {
         get() = PhoneCamera.Choice.entries.find { it.name == prefs.getString(KEY_CAMERA, null) } ?: PhoneCamera.Choice.BACK
         set(value) = prefs.edit().putString(KEY_CAMERA, value.name).apply()
 
+    /** While attendance is on, room photos are taken at random moments (snapshot attendance). */
+    var autoSnapshots: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_SNAPSHOTS, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_SNAPSHOTS, value).apply()
+
     // Lining the glasses' face boxes up with the real faces (set in Settings → Align glasses)
     /** The camera image is scaled to fill the glasses display, then by this factor. */
     var glassesZoom: Float
@@ -64,6 +69,7 @@ class AppSettings(context: Context) {
         const val KEY_GLASSES_X = "glasses_offset_x"
         const val KEY_GLASSES_Y = "glasses_offset_y"
         const val KEY_MODE = "mode"
+        const val KEY_AUTO_SNAPSHOTS = "auto_snapshots"
         const val KEY_CLASS_GROUPS = "class_groups"
         const val MODE_CORRIDOR = "corridor"
         const val MODE_CLASS = "class"

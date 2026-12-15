@@ -2,6 +2,8 @@ package com.jim.studentlens
 
 import android.app.AlertDialog
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.widget.Button
 import android.widget.TextView
@@ -12,14 +14,19 @@ import com.jim.studentlens.attendance.AttendanceCsv
 import com.jim.studentlens.attendance.AttendanceSession
 import com.jim.studentlens.attendance.AttendanceStore
 import com.jim.studentlens.attendance.AttendanceTaker
+import com.jim.studentlens.camera.PhoneCamera
 import com.jim.studentlens.display.GlassesHud
 import com.jim.studentlens.recognition.RecognitionMode
 import com.jim.studentlens.recognition.RecognitionPipeline
+import com.jim.studentlens.snapshot.FaceIssue
+import com.jim.studentlens.snapshot.SnapshotResult
 import com.jim.studentlens.students.Student
 import com.jim.studentlens.students.StudentStore
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.concurrent.thread
+import kotlin.random.Random
 
 /**
  * The recognition mode and attendance, as the teacher uses them:
@@ -30,6 +37,11 @@ import java.util.Locale
  *    to confirm – never marked automatically. Turning attendance off closes the
  *    list, so latecomers are not added. Lists can be corrected by hand and
  *    exported as CSV.
+ *  - Snapshot attendance, alongside the live view: while attendance is on, the
+ *    camera takes a full-resolution room photo at random moments (and on
+ *    request); everyone recognised confidently in it is marked present, so the
+ *    teacher doesn't have to look at every student. Uncertain matches go to the
+ *    review list. Ticks in the glasses show who is present by either way.
  *
  * The chip at the top of the phone screen and the line at the top of the glasses
  * show what is going on; the attendance button only appears in class mode.
@@ -45,8 +57,23 @@ class ModeAndAttendance(
     private val diagnostics: Diagnostics,
     private val modeChip: TextView,
     private val attendanceButton: Button,
+    private val camera: PhoneCamera,
+    private val config: RecognitionConfig,
 ) {
     private var exportSession: AttendanceSession? = null
+
+    /** Told about every snapshot (e.g. the heat map); the number is null outside attendance. Main thread. */
+    var onSnapshot: ((SnapshotResult, Int?) -> Unit)? = null
+
+    /** True while a camera enrolment runs: no snapshots then. */
+    var isEnrolling: () -> Boolean = { false }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var snapshotBusy = false
+    private val autoSnapshot = Runnable {
+        if (attendance.active != null && settings.autoSnapshots) takeSnapshot(manual = false)
+        scheduleSnapshot()
+    }
 
     // Android's "save as" screen: the teacher picks where the CSV goes (Downloads, Drive, …)
     private val exportCsv = activity.registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
@@ -61,7 +88,12 @@ class ModeAndAttendance(
             if (settings.mode is RecognitionMode.Class) pipeline.attendance = taker
             else attendance.endActive(now())
         }
+        scheduleSnapshot()
         refresh()
+    }
+
+    fun release() {
+        handler.removeCallbacks(autoSnapshot)
     }
 
     /** Updates the mode chip, the attendance button and the glasses' status line. Call on the main thread. */
@@ -81,7 +113,8 @@ class ModeAndAttendance(
         attendanceButton.isActivated = session != null
         attendanceButton.text = session?.let { "● ${it.presentCount}/${it.roster.size}" } ?: "Attendance"
         glassesHud.setStatusLine(session?.let {
-            "ATTENDANCE ${it.presentCount}/${it.roster.size}" + if (toReview > 0) " · $toReview TO REVIEW" else ""
+            "ATTENDANCE ${it.presentCount}/${it.roster.size}" + (if (toReview > 0) " · $toReview TO REVIEW" else "") +
+                if (it.snapshots.isNotEmpty()) " · SNAP ${it.snapshots.size}" else ""
         })
     }
 
@@ -135,9 +168,16 @@ class ModeAndAttendance(
     fun onAttendanceButton() {
         val session = attendance.active ?: return startAttendance()
         val toReview = session.toReview(attendance.reviewMinChecks).size
+        val notFound = session.notFound.size
         val actions = listOfNotNull(
             "Show the list" to { showSession(session.id) },
             if (toReview > 0) "Review uncertain ($toReview)" to { showReviews(session.id) } else null,
+            if (notFound > 0) "Not found yet ($notFound)" to { showNotFound(session.id) } else null,
+            "Take a snapshot now" to { takeSnapshot(manual = true) },
+            "Automatic snapshots: ${if (settings.autoSnapshots) "on" else "off"} (change)" to {
+                settings.autoSnapshots = !settings.autoSnapshots
+                toast(if (settings.autoSnapshots) "Room photos will be taken at random moments" else "Only live view and manual snapshots")
+            },
             "Stop taking attendance" to { stopAttendance(showList = true) },
         )
         AlertDialog.Builder(activity)
@@ -164,14 +204,19 @@ class ModeAndAttendance(
         }
         attendance.start(mode.groups, expected, now())
         pipeline.attendance = taker
+        // A first room photo soon after starting, then at random moments
+        handler.removeCallbacks(autoSnapshot)
+        if (settings.autoSnapshots) handler.postDelayed(autoSnapshot, FIRST_SNAPSHOT_MS)
         diagnostics.log("attendance started: ${mode.groups.sorted().joinToString()} (${expected.size} expected)")
-        toast("Taking attendance – look at each student until a ✓ appears")
+        toast(if (settings.autoSnapshots) "Taking attendance – room photos are taken automatically; students you look at get a ✓ too"
+            else "Taking attendance – look at the students until a ✓ appears")
         refresh()
     }
 
     private fun stopAttendance(showList: Boolean) {
         val session = attendance.active ?: return
         pipeline.attendance = null
+        handler.removeCallbacks(autoSnapshot)
         attendance.endActive(now())
         val ended = attendance.sessions.first { it.id == session.id }
         val toReview = ended.toReview(attendance.reviewMinChecks).size
@@ -208,6 +253,98 @@ class ModeAndAttendance(
                 }
             }
         }
+    }
+
+    // ---------- Snapshots ----------
+
+    private fun scheduleSnapshot() {
+        handler.removeCallbacks(autoSnapshot)
+        if (attendance.active == null) return
+        // Random, so students can't tell when the next photo comes
+        val wait = Random.nextLong(config.snapshotMinIntervalMs, config.snapshotMaxIntervalMs + 1)
+        handler.postDelayed(autoSnapshot, wait)
+    }
+
+    /**
+     * Takes a full-resolution photo with the camera in use and finds everyone in
+     * it. With attendance on, recognised people are marked present; without, it
+     * only feeds the heat map. Call on the main thread.
+     */
+    fun takeSnapshot(manual: Boolean) {
+        if (snapshotBusy || isEnrolling()) return
+        snapshotBusy = true
+        glassesHud.flash("SNAPSHOT…", 1500)
+        val people = pipeline.mode.candidates(students.students)
+        camera.takeSnapshot { frame ->
+            if (frame == null) {
+                activity.runOnUiThread {
+                    snapshotBusy = false
+                    diagnostics.log("snapshot failed (camera)")
+                    if (manual) toast("Could not take a photo")
+                }
+                return@takeSnapshot
+            }
+            thread(name = "snapshot") {
+                val result = try {
+                    pipeline.analyzeSnapshot(frame, people)
+                } catch (e: Exception) {
+                    diagnostics.log("snapshot analysis failed: $e")
+                    null
+                } finally {
+                    frame.bitmap.recycle()
+                }
+                activity.runOnUiThread {
+                    snapshotBusy = false
+                    if (result != null) onSnapshotDone(result, manual)
+                }
+            }
+        }
+    }
+
+    private fun onSnapshotDone(result: SnapshotResult, manual: Boolean) {
+        val issues = result.faces.filter { it.issue != FaceIssue.NONE }.groupingBy { it.issue.name }.eachCount()
+        val record = attendance.addSnapshot(
+            nowMs = now(),
+            faces = result.faces.size,
+            confident = result.confident.map { it.student.id },
+            uncertain = result.uncertain.map { Triple(it.student.id, it.score, it.lookAlike?.details?.name) },
+            issues = issues,
+        )
+        diagnostics.log(
+            "snapshot ${record?.number ?: "-"}: ${result.width}x${result.height}, ${result.faces.size} faces, " +
+                "${result.confident.size} recognised, ${record?.newlyPresent ?: 0} new, ${result.uncertain.size} uncertain, " +
+                "issues $issues, ${result.tookMs} ms"
+        )
+        glassesHud.flash(
+            if (record != null) "SNAPSHOT ${record.number} · ${result.faces.size} FACES · +${record.newlyPresent} ✓" +
+                (if (record.uncertain > 0) " · ${record.uncertain} ?" else "")
+            else "SNAPSHOT · ${result.faces.size} FACES · ${result.confident.size} KNOWN",
+            3000,
+        )
+        if (manual && record == null) toast("${result.faces.size} faces, ${result.confident.size} recognised")
+        refresh()
+        onSnapshot?.invoke(result, record?.number)
+    }
+
+    /** Everyone expected who isn't marked present yet; ticking marks them present by hand. */
+    private fun showNotFound(sessionId: String) {
+        val session = attendance.sessions.firstOrNull { it.id == sessionId } ?: return
+        val missing = session.notFound
+        if (missing.isEmpty()) {
+            toast("Everyone has been found")
+            return
+        }
+        val checked = BooleanArray(missing.size)
+        AlertDialog.Builder(activity)
+            .setTitle("Not found yet (${missing.size}) · ${session.snapshots.size} snapshots")
+            .setMultiChoiceItems(missing.map { "${it.name} (${it.group})" }.toTypedArray(), checked) { _, i, on -> checked[i] = on }
+            .setPositiveButton("Mark ticked present") { _, _ ->
+                missing.forEachIndexed { i, r -> if (checked[i]) attendance.setPresent(sessionId, r.studentId, true, now()) }
+                refresh()
+            }
+            .setNeutralButton("Snapshot now") { _, _ -> takeSnapshot(manual = true) }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     // ---------- Review list: uncertain matches, decided by the teacher ----------
@@ -288,6 +425,7 @@ class ModeAndAttendance(
             val how = when {
                 mark == null -> ""
                 mark.reviewed -> "  · ${TIME.format(Date(mark.atMs))} reviewed"
+                mark.snapshot != null -> "  · ${TIME.format(Date(mark.atMs))} snapshot ${mark.snapshot}"
                 mark.manual -> "  · ${TIME.format(Date(mark.atMs))} by hand"
                 else -> "  · ${TIME.format(Date(mark.atMs))}"
             }
@@ -354,6 +492,7 @@ class ModeAndAttendance(
     private fun now() = System.currentTimeMillis()
 
     private companion object {
+        const val FIRST_SNAPSHOT_MS = 8_000L
         val DATE_TIME = SimpleDateFormat("d MMM HH:mm", Locale.getDefault())
         val TIME = SimpleDateFormat("HH:mm", Locale.getDefault())
     }

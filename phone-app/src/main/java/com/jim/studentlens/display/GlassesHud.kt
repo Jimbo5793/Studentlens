@@ -33,6 +33,8 @@ class GlassesHud(private val context: Context) : Display {
     private var cardDetails: String? = null
     private var alignment = floatArrayOf(1f, 0f, 0f)
     private var statusLine: String? = null
+    private var panel: Triple<String?, List<String>, Int> = Triple(null, emptyList(), 0)
+    private var subtitles: List<String> = emptyList()
 
     /** Told when the glasses' screen appears or goes. Called on the main thread. */
     var onConnectionChanged: ((connected: Boolean) -> Unit)? = null
@@ -79,6 +81,28 @@ class GlassesHud(private val context: Context) : Display {
         overlay?.setStatusLine(text)
     }
 
+    /** The teleprompter panel (see GlassesOverlayView.setPanel). Call on the main thread. */
+    fun setPanel(header: String?, lines: List<String>, scroll: Int) {
+        panel = Triple(header, lines, scroll)
+        overlay?.setPanel(header, lines, scroll)
+    }
+
+    /** Subtitles at the bottom; empty hides them. Call on the main thread. */
+    fun setSubtitles(lines: List<String>) {
+        subtitles = lines
+        overlay?.setSubtitles(lines)
+    }
+
+    /** Problem markers after a snapshot (not kept for a re-plug: they are brief). Call on the main thread. */
+    fun showMarkers(markers: List<GlassesOverlayView.Marker>, frameWidth: Int, frameHeight: Int, durationMs: Long) {
+        overlay?.setMarkers(markers, frameWidth, frameHeight, durationMs)
+    }
+
+    /** A short message under the status line. Call on the main thread. */
+    fun flash(text: String, durationMs: Long = 3000) {
+        overlay?.flash(text, durationMs)
+    }
+
     /** See GlassesOverlayView.setAlignment. Call on the main thread. */
     fun setAlignment(zoom: Float, offsetX: Float, offsetY: Float) {
         alignment = floatArrayOf(zoom, offsetX, offsetY)
@@ -105,6 +129,8 @@ class GlassesHud(private val context: Context) : Display {
             setCard(cardName, cardDetails)
             setAlignment(alignment[0], alignment[1], alignment[2])
             setStatusLine(statusLine)
+            setPanel(panel.first, panel.second, panel.third)
+            setSubtitles(subtitles)
         }
         val p = Presentation(context, target).apply {
             setContentView(view)

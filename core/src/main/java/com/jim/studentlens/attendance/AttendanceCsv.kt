@@ -8,13 +8,16 @@ import java.util.TimeZone
 /**
  * Turns an attendance list into a CSV file (opens in Excel, Google Sheets, LibreOffice):
  *
- *   Name,Group,Year,Status,Time,Method
- *   Anna Smith,9725003,2,Present,09:03:12,Face
- *   Ben Jones,9725003,2,Absent,,
- *   Cara Lee,9725003,2,Present,09:41:05,Reviewed
+ *   Name,Group,Year,Status,Time,Method,Snapshots
+ *   Anna Smith,9725003,2,Present,09:03:12,Live view,2
+ *   Ben Jones,9725003,2,Absent,,,0
+ *   Cara Lee,9725003,2,Present,09:41:05,Reviewed,0
+ *   Dan Wu,9725003,2,Present,09:05:40,Snapshot 1,3
  *
- * Method: Face (strict attendance rule), Manual (ticked by hand), Reviewed
- * (an uncertain match the teacher confirmed).
+ * Method: Live view (seen in the glasses, strict attendance rule), Snapshot N
+ * (found in room photo N), Manual (ticked by hand), Reviewed (an uncertain
+ * match the teacher confirmed). Snapshots: in how many room photos the person
+ * was recognised. Absent rows are the "not found" list.
  *
  * Everyone expected is listed, present or not, sorted by group and name.
  */
@@ -26,7 +29,7 @@ object AttendanceCsv {
     fun build(session: AttendanceSession, timeZone: TimeZone = TimeZone.getDefault()): String {
         val time = SimpleDateFormat("HH:mm:ss", Locale.US).apply { this.timeZone = timeZone }
         return buildString {
-            appendLine("Name,Group,Year,Status,Time,Method")
+            appendLine("Name,Group,Year,Status,Time,Method,Snapshots")
             for (r in session.roster.sortedWith(compareBy({ it.group }, { it.name.lowercase() }))) {
                 val mark = session.marks[r.studentId]
                 val row = listOf(
@@ -39,8 +42,10 @@ object AttendanceCsv {
                         mark == null -> ""
                         mark.reviewed -> "Reviewed"
                         mark.manual -> "Manual"
-                        else -> "Face"
+                        mark.snapshot != null -> "Snapshot ${mark.snapshot}"
+                        else -> "Live view"
                     },
+                    (session.sightings[r.studentId] ?: 0).toString(),
                 )
                 appendLine(row.joinToString(",") { escape(it) })
             }

@@ -5,8 +5,12 @@
     <uses-feature android:name="android.hardware.camera.any" />
     <uses-permission android:name="android.permission.CAMERA" />
 
+    <!-- Live translation listens (only while it is switched on; nothing is recorded or kept) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Only to download the speech and translation models once; recognition and translation run offline -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- The USB camera library (UVCAndroid) asks for these; StudentLens uses none of them -->
-    <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:node="remove" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove" />

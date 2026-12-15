@@ -23,6 +23,13 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
+    <!-- Heat map mode: where faces failed and why -->
+    <com.jim.studentlens.display.HeatmapView
+        android:id="@+id/heatmap"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
     <!-- Controls; padded in code so they stay clear of the status and navigation bars -->
     <FrameLayout
         android:id="@+id/uiLayer"
@@ -48,6 +55,21 @@
                 android:paddingVertical="8dp"
                 android:textColor="#00FF66"
                 android:textSize="14sp"
+                android:visibility="gone" />
+
+            <!-- The modes that are on (teleprompter, translation, heat map); tap for their actions -->
+            <TextView
+                android:id="@+id/featureLine"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/chip"
+                android:fontFamily="monospace"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="6dp"
+                android:textColor="#00FF66"
+                android:textSize="12sp"
                 android:visibility="gone" />
 
             <TextView
@@ -77,6 +99,21 @@
             android:paddingVertical="12dp"
             android:textColor="#00FF66"
             android:textSize="18sp"
+            android:visibility="gone" />
+
+        <!-- Text from the modes (teleprompter, subtitles), above the bottom bar -->
+        <TextView
+            android:id="@+id/featurePanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:layout_marginHorizontal="12dp"
+            android:layout_marginBottom="180dp"
+            android:background="#99000000"
+            android:maxLines="8"
+            android:padding="10dp"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp"
             android:visibility="gone" />
 
         <!-- Shown only when camera permission is missing -->

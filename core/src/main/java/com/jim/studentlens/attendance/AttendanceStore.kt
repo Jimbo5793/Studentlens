@@ -26,10 +26,25 @@ data class RosterEntry(
 }
 
 /**
- * When someone was marked present, and how: by face (strict rule), by hand,
- * or by hand after the teacher confirmed an uncertain match ([reviewed]).
+ * When someone was marked present, and how: in the live view (strict rule),
+ * in snapshot number [snapshot], by hand, or by hand after the teacher
+ * confirmed an uncertain match ([reviewed]).
  */
-data class Mark(val atMs: Long, val manual: Boolean, val reviewed: Boolean = false)
+data class Mark(val atMs: Long, val manual: Boolean, val reviewed: Boolean = false, val snapshot: Int? = null)
+
+/** One room photo taken during attendance: what it found (numbers only). */
+data class SnapshotRecord(
+    val number: Int,
+    val atMs: Long,
+    val faces: Int,
+    /** Expected people recognised confidently in this photo (present already or not). */
+    val recognised: Int,
+    /** People marked present by this photo (not seen before). */
+    val newlyPresent: Int,
+    val uncertain: Int,
+    /** Faces not recognised, by reason (FaceIssue name -> count). */
+    val issues: Map<String, Int>,
+)
 
 /**
  * An expected student a face looked like, without meeting the strict attendance
@@ -44,6 +59,8 @@ data class Review(
     val lastAtMs: Long,
     /** The teacher said "not present". */
     val dismissed: Boolean = false,
+    /** Came from a snapshot: one uncertain match in a still photo is enough to ask the teacher. */
+    val fromSnapshot: Boolean = false,
 )
 
 /** One attendance list: a lecture's groups, who was expected, and who was marked present. */
@@ -58,14 +75,21 @@ data class AttendanceSession(
     val marks: Map<String, Mark>,
     /** Uncertain matches by student id (see Review). */
     val reviews: Map<String, Review> = emptyMap(),
+    /** Room photos taken while attendance was on, oldest first. */
+    val snapshots: List<SnapshotRecord> = emptyList(),
+    /** In how many snapshots each student was confidently recognised. */
+    val sightings: Map<String, Int> = emptyMap(),
 ) {
     val isActive: Boolean get() = endedAtMs == null
     val presentCount: Int get() = roster.count { it.studentId in marks }
 
+    /** Expected people not (yet) marked present: the "not found" list. */
+    val notFound: List<RosterEntry> get() = roster.filter { it.studentId !in marks }
+
     /** Expected people still waiting for the teacher's decision: not present, not dismissed, seen on at least [minChecks] checks. */
     fun toReview(minChecks: Int): List<Pair<RosterEntry, Review>> = roster.mapNotNull { r ->
         val review = reviews[r.studentId] ?: return@mapNotNull null
-        if (r.studentId in marks || review.dismissed || review.checks < minChecks) null else r to review
+        if (r.studentId in marks || review.dismissed || (review.checks < minChecks && !review.fromSnapshot)) null else r to review
     }.sortedByDescending { it.second.bestScore }
 }
 
@@ -164,6 +188,51 @@ class AttendanceStore(private val dir: File, val reviewMinChecks: Int = 3) {
         val becameReviewable = review.checks == reviewMinChecks
         if (becameReviewable || (review.checks > reviewMinChecks && review.bestScore >= (old?.bestScore ?: 0f) + 0.01f)) scheduleSave()
         return becameReviewable
+    }
+
+    /**
+     * Records a snapshot in the open list: [confident] people are marked present
+     * (if not already) and their sighting counted; [uncertain] people
+     * (id, score, look-alike) go to the review list. Returns the record, or null
+     * if no list is open.
+     */
+    @Synchronized
+    fun addSnapshot(
+        nowMs: Long,
+        faces: Int,
+        confident: List<String>,
+        uncertain: List<Triple<String, Float, String?>>,
+        issues: Map<String, Int>,
+    ): SnapshotRecord? {
+        val current = active ?: return null
+        val expected = current.roster.mapTo(HashSet()) { it.studentId }
+        val number = current.snapshots.size + 1
+        val seen = confident.filter { it in expected }
+        val newly = seen.filter { it !in current.marks }
+        var reviews = current.reviews
+        var uncertainCount = 0
+        for ((id, score, lookAlike) in uncertain) {
+            if (id !in expected || id in current.marks) continue
+            val old = reviews[id]
+            if (old?.dismissed == true) continue
+            uncertainCount++
+            val better = old == null || score > old.bestScore
+            reviews = reviews + (id to Review(
+                checks = (old?.checks ?: 0) + 1,
+                bestScore = if (better) score else old!!.bestScore,
+                lookAlike = if (better) lookAlike else old!!.lookAlike,
+                lastAtMs = nowMs,
+                fromSnapshot = true,
+            ))
+        }
+        val record = SnapshotRecord(number, nowMs, faces, seen.size, newly.size, uncertainCount, issues)
+        replace(current.copy(
+            marks = current.marks + newly.associateWith { Mark(nowMs, manual = false, snapshot = number) },
+            reviews = reviews,
+            snapshots = current.snapshots + record,
+            sightings = current.sightings + seen.associateWith { (current.sightings[it] ?: 0) + 1 },
+        ))
+        return record
     }
 
     /** The teacher confirmed an uncertain match: marked present by hand, noted as reviewed. */
@@ -283,21 +352,32 @@ class AttendanceStore(private val dir: File, val reviewMinChecks: Int = 3) {
         })
         .put("marks", JSONArray().apply {
             s.marks.forEach { (id, m) ->
-                put(JSONObject().put("id", id).put("at", m.atMs).put("manual", m.manual).put("reviewed", m.reviewed))
+                put(JSONObject().put("id", id).put("at", m.atMs).put("manual", m.manual).put("reviewed", m.reviewed)
+                    .put("snapshot", m.snapshot ?: JSONObject.NULL))
             }
         })
         .put("reviews", JSONArray().apply {
             s.reviews.forEach { (id, r) ->
                 put(JSONObject().put("id", id).put("checks", r.checks).put("best", r.bestScore.toDouble())
-                    .put("lookAlike", r.lookAlike ?: JSONObject.NULL).put("last", r.lastAtMs).put("dismissed", r.dismissed))
+                    .put("lookAlike", r.lookAlike ?: JSONObject.NULL).put("last", r.lastAtMs).put("dismissed", r.dismissed)
+                    .put("fromSnapshot", r.fromSnapshot))
             }
         })
+        .put("snapshots", JSONArray().apply {
+            s.snapshots.forEach { r ->
+                put(JSONObject().put("n", r.number).put("at", r.atMs).put("faces", r.faces).put("recognised", r.recognised)
+                    .put("new", r.newlyPresent).put("uncertain", r.uncertain).put("issues", JSONObject(r.issues as Map<*, *>)))
+            }
+        })
+        .put("sightings", JSONObject(s.sightings as Map<*, *>))
 
     private fun fromJson(o: JSONObject): AttendanceSession {
         val groups = o.getJSONArray("groups")
         val roster = o.getJSONArray("roster")
         val marks = o.getJSONArray("marks")
         val reviews = o.optJSONArray("reviews") ?: JSONArray() // lists from before the review list have none
+        val snapshots = o.optJSONArray("snapshots") ?: JSONArray()
+        val sightings = o.optJSONObject("sightings") ?: JSONObject()
         return AttendanceSession(
             id = o.getString("id"),
             groups = List(groups.length()) { groups.getString(it) },
@@ -310,7 +390,8 @@ class AttendanceStore(private val dir: File, val reviewMinChecks: Int = 3) {
             },
             marks = (0 until marks.length()).associate { i ->
                 val m = marks.getJSONObject(i)
-                m.getString("id") to Mark(m.getLong("at"), m.optBoolean("manual", false), m.optBoolean("reviewed", false))
+                m.getString("id") to Mark(m.getLong("at"), m.optBoolean("manual", false), m.optBoolean("reviewed", false),
+                    if (m.isNull("snapshot")) null else m.getInt("snapshot"))
             },
             reviews = (0 until reviews.length()).associate { i ->
                 val r = reviews.getJSONObject(i)
@@ -320,8 +401,16 @@ class AttendanceStore(private val dir: File, val reviewMinChecks: Int = 3) {
                     lookAlike = if (r.isNull("lookAlike")) null else r.getString("lookAlike"),
                     lastAtMs = r.getLong("last"),
                     dismissed = r.optBoolean("dismissed", false),
+                    fromSnapshot = r.optBoolean("fromSnapshot", false),
                 )
             },
+            snapshots = (0 until snapshots.length()).map { i ->
+                val r = snapshots.getJSONObject(i)
+                val issues = r.optJSONObject("issues") ?: JSONObject()
+                SnapshotRecord(r.getInt("n"), r.getLong("at"), r.getInt("faces"), r.getInt("recognised"), r.getInt("new"),
+                    r.getInt("uncertain"), issues.keys().asSequence().associateWith { issues.getInt(it) })
+            },
+            sightings = sightings.keys().asSequence().associateWith { sightings.getInt(it) },
         )
     }
 

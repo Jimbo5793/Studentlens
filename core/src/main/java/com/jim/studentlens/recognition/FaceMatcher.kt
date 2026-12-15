@@ -23,4 +23,16 @@ interface FaceMatcher {
     fun detectFaces(frame: CameraFrame, photo: Boolean = false): List<FaceResult>
     fun createTemplate(frame: CameraFrame, face: FaceResult): FloatArray
     fun close()
+
+    /**
+     * For a tile of a high-resolution photo (snapshot attendance): finds smaller
+     * faces than [detectFaces] does, without shrinking the image first.
+     */
+    fun detectSmallFaces(frame: CameraFrame): List<FaceResult> = detectFaces(frame, photo = true)
+
+    /** The face exactly as the model sees it (e.g. 112x112, aligned), or null if this matcher can't say. */
+    fun preparedFace(frame: CameraFrame, face: FaceResult): android.graphics.Bitmap? = null
+
+    /** A template of an already prepared face (see [preparedFace]), or null if not supported. */
+    fun templateOfPrepared(face: android.graphics.Bitmap): FloatArray? = null
 }

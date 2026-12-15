@@ -61,9 +61,11 @@ class MultiFaceRecognizer(private var config: RecognitionConfig) {
         /** The latest decision about the primary face, for the debug overlay. */
         val primaryDecision: IdentityDecider.Decision?,
         val confirmations: List<Confirmation>,
-        /** Every decision made this frame (one per face checked) – used for the attendance review list. */
-        val checks: List<IdentityDecider.Decision>,
+        /** Every face checked this frame and the decision about it – for the review list and the heat map. */
+        val checks: List<Check>,
     )
+
+    class Check(val face: FaceResult, val decision: IdentityDecider.Decision)
 
     private inner class Track(var face: FaceResult, var lastSeenMs: Long) {
         val decider = IdentityDecider(config)
@@ -162,14 +164,14 @@ class MultiFaceRecognizer(private var config: RecognitionConfig) {
             .take(config.maxFacesPerFrame)
 
         val confirmations = mutableListOf<Confirmation>()
-        val checks = mutableListOf<IdentityDecider.Decision>()
+        val checks = mutableListOf<Check>()
         for (track in toCheck) {
             val template = makeTemplate(track.face)
             val decision = track.decider.decide(StudentRanker.rank(template, candidates, modelId))
             track.lastCheckedMs = nowMs
             track.decision = decision
             track.countStrict(decision)
-            checks += decision
+            checks += Check(track.face, decision)
             val student = decision.student ?: continue
             val score = decision.best!!.score
 

@@ -10,3 +10,6 @@ local.properties
 server/.env
 server/**/bin/
 server/**/obj/
+
+# Native (NDK/CMake) build output of the whisper module
+.cxx/

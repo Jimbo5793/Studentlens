@@ -8,10 +8,13 @@ import android.view.TextureView
 import android.view.View
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
@@ -31,6 +34,8 @@ import java.util.concurrent.Executors
  *
  * CameraX is tied to [lifecycleOwner] (the Activity): it pauses the camera
  * automatically when the app goes to the background and resumes it after.
+ *
+ * A third use case, ImageCapture, takes full-resolution snapshots ([takeSnapshot]).
  *
  * [choice] picks the camera: the phone's back camera (the default), its
  * front camera (e.g. to enrol yourself), or the glasses' camera while they
@@ -62,6 +67,7 @@ class PhoneCamera(
         onError = { message -> this@PhoneCamera.onError?.invoke(message) }
     }
     private var onFrame: ((CameraFrame) -> Unit)? = null
+    private var imageCapture: ImageCapture? = null
     private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
     override fun start(onFrame: (CameraFrame) -> Unit) {
@@ -87,6 +93,33 @@ class PhoneCamera(
         applyChoice()
     }
 
+    /**
+     * A full-resolution picture from whichever camera is in use (for snapshot
+     * attendance). [onDone] gets it upright, or null if it failed, on a
+     * background thread. Call on the main thread.
+     */
+    fun takeSnapshot(onDone: (CameraFrame?) -> Unit) {
+        if (choice == Choice.GLASSES) {
+            glassesCamera.takeSnapshot { bitmap -> onDone(bitmap?.let { CameraFrame(it, System.nanoTime()) }) }
+            return
+        }
+        val capture = imageCapture ?: return onDone(null)
+        capture.takePicture(analysisExecutor, object : ImageCapture.OnImageCapturedCallback() {
+            override fun onCaptureSuccess(image: ImageProxy) {
+                try {
+                    onDone(CameraFrame(uprightBitmap(image), image.imageInfo.timestamp))
+                } finally {
+                    image.close()
+                }
+            }
+
+            override fun onError(exception: ImageCaptureException) {
+                Log.e(TAG, "Snapshot failed", exception)
+                onDone(null)
+            }
+        })
+    }
+
     /** For diagnostics: the lens facing of every camera CameraX knows about. */
     fun describeCameras(): String =
         cameraProvider?.availableCameraInfos?.map { it.lensFacing }?.toString() ?: "(camera not started)"
@@ -108,6 +141,7 @@ class PhoneCamera(
             return
         }
         provider.unbindAll()
+        imageCapture = null
         if (glassesCamera.isPluggedIn()) {
             glassesCamera.start(frames)
         } else {
@@ -140,12 +174,24 @@ class PhoneCamera(
             }
         }
 
+        // Snapshots: the highest resolution the camera offers, same 4:3 view
+        val capture = ImageCapture.Builder()
+            .setResolutionSelector(
+                ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                    .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
+                    .build()
+            )
+            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+            .build()
+
         val selector = if (choice == Choice.FRONT) CameraSelector.DEFAULT_FRONT_CAMERA
         else CameraSelector.DEFAULT_BACK_CAMERA
 
         try {
             provider.unbindAll()
-            provider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
+            provider.bindToLifecycle(lifecycleOwner, selector, preview, analysis, capture)
+            imageCapture = capture
             Log.i(TAG, "Camera started ($choice), analysis size ${analysis.resolutionInfo?.resolution}")
         } catch (e: Exception) {
             Log.e(TAG, "Could not start camera", e)

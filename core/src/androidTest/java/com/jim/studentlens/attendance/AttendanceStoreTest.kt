@@ -226,4 +226,47 @@ class AttendanceStoreTest {
         assertEquals("Ben", s.reviews.getValue("anna").lookAlike)
         assertEquals(1, s.reviews.getValue("ben").checks)
     }
+
+    // ---------- Snapshots ----------
+
+    @Test
+    fun aSnapshotMarksNewPeopleOnceAndCountsSightings() {
+        val store = AttendanceStore(dir, reviewMinChecks = 3)
+        store.start(listOf("IT-21"), listOf(anna, ben, cara), 1000)
+        store.markPresent("anna", 1500) // seen live first
+        val first = store.addSnapshot(2000, faces = 4, confident = listOf("anna", "ben"), uncertain = emptyList(), issues = mapOf("TOO_DARK" to 2))!!
+        assertEquals(1, first.number)
+        assertEquals(1, first.newlyPresent)
+        val second = store.addSnapshot(3000, faces = 3, confident = listOf("ben"), uncertain = emptyList(), issues = emptyMap())!!
+        assertEquals(0, second.newlyPresent)
+        val s = store.active!!
+        assertNull(s.marks.getValue("anna").snapshot) // live view first: stays so
+        assertEquals(1, s.marks.getValue("ben").snapshot)
+        assertEquals(mapOf("anna" to 1, "ben" to 2), s.sightings)
+        assertEquals(listOf("cara"), s.notFound.map { it.studentId })
+    }
+
+    @Test
+    fun oneUncertainSnapshotMatchIsEnoughToAskTheTeacher() {
+        val store = AttendanceStore(dir, reviewMinChecks = 3)
+        store.start(listOf("IT-21"), listOf(anna, ben), 1000)
+        store.addSnapshot(2000, 2, confident = emptyList(), uncertain = listOf(Triple("ben", 0.62f, "Anna")), issues = emptyMap())
+        val review = store.active!!.toReview(3).single()
+        assertEquals("ben", review.first.studentId)
+        assertEquals(0, store.active!!.presentCount) // never marked automatically
+    }
+
+    @Test
+    fun snapshotsAreSavedAndComeBack() {
+        val store = AttendanceStore(dir)
+        store.start(listOf("IT-21"), listOf(anna, ben), 1000)
+        store.addSnapshot(2000, 5, listOf("anna"), listOf(Triple("ben", 0.6f, null)), mapOf("BLURRY" to 1))
+        store.flush()
+        val s = AttendanceStore(dir).sessions.single()
+        assertEquals(1, s.snapshots.single().newlyPresent)
+        assertEquals(mapOf("BLURRY" to 1), s.snapshots.single().issues)
+        assertEquals(1, s.marks.getValue("anna").snapshot)
+        assertTrue(s.reviews.getValue("ben").fromSnapshot)
+        assertEquals(mapOf("anna" to 1), s.sightings)
+    }
 }

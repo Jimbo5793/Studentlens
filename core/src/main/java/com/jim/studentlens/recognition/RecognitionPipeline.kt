@@ -4,6 +4,12 @@ import android.os.SystemClock
 import android.util.Log
 import com.jim.studentlens.RecognitionConfig
 import com.jim.studentlens.attendance.AttendanceTaker
+import com.jim.studentlens.debug.FaceLogEntry
+import com.jim.studentlens.debug.OcclusionMap
+import com.jim.studentlens.snapshot.Box
+import com.jim.studentlens.snapshot.FaceIssues
+import com.jim.studentlens.snapshot.SnapshotAnalyzer
+import com.jim.studentlens.snapshot.SnapshotResult
 import com.jim.studentlens.camera.CameraFrame
 import com.jim.studentlens.camera.CameraSource
 import com.jim.studentlens.display.DebugInfo
@@ -83,6 +89,21 @@ class RecognitionPipeline(
     /** Receives a student with a newly learned template, to be saved. Called on the camera thread. */
     var onTemplateLearned: ((Student) -> Unit)? = null
 
+    /**
+     * Receives every frame after recognition (e.g. for hand gestures). Called on the
+     * camera thread; the bitmap may be reused for the next frame, so copy what you keep.
+     */
+    @Volatile
+    var onFrameProcessed: ((CameraFrame) -> Unit)? = null
+
+    /** While set (heat map on): receives every face checked, as numbers only. Called on the camera thread. */
+    @Volatile
+    var onFaceLogged: ((FaceLogEntry) -> Unit)? = null
+
+    /** Set by [requestOcclusionMap]: answered with the next frame that has a face at the crosshair. */
+    @Volatile
+    private var occlusionRequest: ((OcclusionMap?) -> Unit)? = null
+
     /** While non-zero, frames are tried as enrolment captures until this time. */
     @Volatile
     private var captureDeadlineMs = 0L
@@ -93,6 +114,7 @@ class RecognitionPipeline(
     private val recognizer = MultiFaceRecognizer(config)
     private val learner = TemplateLearner(config, matcher.modelId)
     private val templateMaker = TemplateMaker(matcher.modelId, matcher::createTemplate)
+    private val snapshots = SnapshotAnalyzer(matcher, config)
     private var activeMode: RecognitionMode = RecognitionMode.Corridor
     private var shownStudentId: String? = null
 
@@ -116,6 +138,30 @@ class RecognitionPipeline(
     /** Try the next frames (for up to config.captureWindowMs) as an enrolment capture. */
     fun requestCapture() {
         captureDeadlineMs = SystemClock.elapsedRealtime() + config.captureWindowMs
+    }
+
+    /**
+     * Snapshot attendance: finds and recognises everyone in a high-resolution
+     * photo, comparing with [candidates]. Live frames wait meanwhile (the matcher
+     * can only do one thing at a time). Blocking; call off the UI thread.
+     * Null if the app is closing.
+     */
+    fun analyzeSnapshot(frame: CameraFrame, candidates: List<Student>): SnapshotResult? = synchronized(matcherLock) {
+        if (stopped) return null
+        val start = SystemClock.elapsedRealtime()
+        snapshots.analyze(frame, candidates, start) { SystemClock.elapsedRealtime() }.also {
+            Log.i(TAG, "Snapshot ${frame.width}x${frame.height}: ${it.faces.size} faces, " +
+                "${it.confident.size} confident, ${it.uncertain.size} uncertain, ${it.tookMs} ms")
+        }
+    }
+
+    /**
+     * Which parts of the face at the crosshair matter for recognition (see
+     * OcclusionMap). [onResult] is called on the camera thread with the next frame
+     * that has a face, or null if the matcher can't do this.
+     */
+    fun requestOcclusionMap(onResult: (OcclusionMap?) -> Unit) {
+        occlusionRequest = onResult
     }
 
     /** Checks a still image (e.g. a gallery photo) for [target]. Blocking; call off the UI thread. */
@@ -197,6 +243,15 @@ class RecognitionPipeline(
         logCardChange(primary?.student, status, totalMs)
 
         handleCapture(frame, faces, primary?.face)
+        onFaceLogged?.let { log -> logFaces(log, frame, result, mode) }
+        occlusionRequest?.let { request ->
+            primary?.face?.let { face ->
+                occlusionRequest = null
+                val prepared = matcher.preparedFace(frame, face)
+                request(prepared?.let { p -> OcclusionMap.compute(p) { matcher.templateOfPrepared(it)!! } })
+            }
+        }
+        onFrameProcessed?.invoke(frame)
 
         val decision = result.primaryDecision
         display.showDebug(
@@ -237,13 +292,34 @@ class RecognitionPipeline(
             val student = face.student ?: continue
             if (face.attendanceConfirmed && taker.isWaiting(student.id)) taker.markPresent(student)
         }
-        for (check in result.checks) {
+        for (check in result.checks.map { it.decision }) {
             val best = check.best ?: continue
             if (best.score < config.reviewMinScore || !taker.isWaiting(best.student.id)) continue
             val lookAlike = check.runnerUp?.takeIf { best.score - it.score < config.minMargin }?.student
             taker.noteUncertain(best.student, best.score, lookAlike)
         }
         return result.faces.map { if (it.student != null && taker.isPresent(it.student.id)) it.copy(present = true) else it }
+    }
+
+    /** One heat-map entry per face checked this frame (numbers only). */
+    private fun logFaces(log: (FaceLogEntry) -> Unit, frame: CameraFrame, result: MultiFaceRecognizer.Result, mode: RecognitionMode) {
+        val limits = config.forMode(mode).let { it.issueLimits(it.matchThreshold) }
+        val now = System.currentTimeMillis()
+        for (check in result.checks) {
+            val m = FaceQuality.measure(frame, check.face)
+            val d = check.decision
+            val b = check.face.box
+            log(
+                FaceLogEntry(
+                    timeMs = now, source = FaceLogEntry.Source.LIVE, snapshot = null,
+                    frameWidth = frame.width, frameHeight = frame.height,
+                    box = Box(b.left, b.top, b.right, b.bottom), measure = m, rollDegrees = check.face.rollDegrees,
+                    bestScore = d.best?.score, margin = d.margin,
+                    // A face being confirmed (agreeing n/5) or shown counts as recognised
+                    issue = FaceIssues.classify(m, d.best?.score, d.margin, confident = d.status == "showing" || d.status.startsWith("agreeing"), limits),
+                )
+            )
+        }
     }
 
     /** Head turn within ±recognitionMaxYawDegrees. Matchers without head angles always pass. */

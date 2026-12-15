@@ -38,6 +38,19 @@ class OpenSourceMatcher(
      */
     private val photoDetector = FaceDetection.getClient(detectorOptions().build())
 
+    /**
+     * For tiles of high-resolution snapshots: faces down to 4% of the tile's width
+     * (about 45 pixels in an 1100-pixel tile), accurate mode – a snapshot is one
+     * image, so speed matters less than finding the back rows.
+     */
+    private val smallFaceDetector = FaceDetection.getClient(
+        FaceDetectorOptions.Builder()
+            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+            .setMinFaceSize(0.04f)
+            .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+            .build()
+    )
+
     private fun detectorOptions() = FaceDetectorOptions.Builder()
         .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
         // Ignore faces smaller than 10% of the image width (too far away to recognise)
@@ -65,6 +78,14 @@ class OpenSourceMatcher(
         // ML Kit is asynchronous; we are on the camera's background thread, so we
         // simply wait for the answer. This keeps the pipeline easy to follow.
         val faces = Tasks.await((if (photo) photoDetector else videoDetector).process(image))
+        return toResults(faces, scale)
+    }
+
+    /** Tiles are at most ~1100 pixels, so they are searched at full size. */
+    override fun detectSmallFaces(frame: CameraFrame): List<FaceResult> =
+        toResults(Tasks.await(smallFaceDetector.process(InputImage.fromBitmap(frame.bitmap, 0))), 1f)
+
+    private fun toResults(faces: List<Face>, scale: Float): List<FaceResult> {
         return faces.map {
             val b = it.boundingBox
             FaceResult(
@@ -104,13 +125,19 @@ class OpenSourceMatcher(
 
     override fun createTemplate(frame: CameraFrame, face: FaceResult): FloatArray = template(frame, face, preparation)
 
-    private fun template(frame: CameraFrame, face: FaceResult, how: FacePreparation): FloatArray {
+    override fun preparedFace(frame: CameraFrame, face: FaceResult): Bitmap = prepare(frame, face, preparation)
+
+    override fun templateOfPrepared(face: Bitmap): FloatArray = embedder.embed(face)
+
+    private fun template(frame: CameraFrame, face: FaceResult, how: FacePreparation): FloatArray =
+        embedder.embed(prepare(frame, face, how))
+
+    private fun prepare(frame: CameraFrame, face: FaceResult, how: FacePreparation): Bitmap {
         val size = MobileFaceNetEmbedder.INPUT_SIZE
         val landmarks = face.landmarks
         // Without all five landmarks, fall back to the levelled square crop
-        val crop = if (how.aligned && landmarks != null) FaceAligner.align(frame.bitmap, landmarks, size)
+        return if (how.aligned && landmarks != null) FaceAligner.align(frame.bitmap, landmarks, size)
         else FaceCropper.cropUpright(frame.bitmap, face.box, face.rollDegrees ?: 0f, size)
-        return embedder.embed(crop)
     }
 
     /** The ways this matcher can make templates, for the photo-set accuracy check. */
@@ -120,6 +147,7 @@ class OpenSourceMatcher(
     override fun close() {
         videoDetector.close()
         photoDetector.close()
+        smallFaceDetector.close()
         embedder.close()
     }
 

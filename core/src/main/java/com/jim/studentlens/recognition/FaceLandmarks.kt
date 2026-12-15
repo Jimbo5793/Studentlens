@@ -21,6 +21,12 @@ data class FaceLandmarks(
     val leftMouth: Point,
     val rightMouth: Point,
 ) {
+    /** The same points moved by ([dx], [dy]) – e.g. from a tile of a photo into the whole photo. */
+    fun translated(dx: Float, dy: Float): FaceLandmarks {
+        fun move(p: Point) = Point(p.x + dx, p.y + dy)
+        return FaceLandmarks(move(leftEye), move(rightEye), move(nose), move(leftMouth), move(rightMouth))
+    }
+
     /** In the same order as FaceAligner.REFERENCE. */
     fun points(): List<Point> = listOf(leftEye, rightEye, nose, leftMouth, rightMouth)
 
