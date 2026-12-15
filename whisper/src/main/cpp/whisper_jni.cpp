@@ -9,8 +9,9 @@
 //      taken for "Ukrainian"), the most likely allowed language is chosen and
 //      the audio transcribed again in it (rare),
 //   3. returns language, text, the highest "no speech" probability of the
-//      segments (to drop hallucinated text on noise) and the language's
-//      probability (-1 when it wasn't needed).
+//      segments (to drop hallucinated text on noise), the language's
+//      probability (-1 when it wasn't needed) and the average probability of
+//      the text's tokens – low when Whisper was guessing (wrong language, noise).
 
 #include <jni.h>
 #include <android/log.h>
@@ -43,7 +44,7 @@ Java_com_jim_studentlens_whisper_WhisperEngine_nativeFree(JNIEnv *, jclass, jlon
     if (handle != 0) whisper_free(reinterpret_cast<whisper_context *>(handle));
 }
 
-// Returns [language, text, noSpeechProbability, languageProbability], or null on failure.
+// Returns [language, text, noSpeechProbability, languageProbability, tokenConfidence], or null on failure.
 JNIEXPORT jobjectArray JNICALL
 Java_com_jim_studentlens_whisper_WhisperEngine_nativeTranscribe(
         JNIEnv *env, jclass, jlong handle, jfloatArray audio, jobjectArray allowedLanguages, jint threads) {
@@ -118,18 +119,29 @@ Java_com_jim_studentlens_whisper_WhisperEngine_nativeTranscribe(
 
     std::string text;
     float noSpeech = 0.0f;
+    double pSum = 0.0;
+    int pCount = 0;
+    const whisper_token eot = whisper_token_eot(ctx);
     const int segments = whisper_full_n_segments(ctx);
     for (int i = 0; i < segments; i++) {
         text += whisper_full_get_segment_text(ctx, i);
         noSpeech = std::max(noSpeech, whisper_full_get_segment_no_speech_prob(ctx, i));
+        const int tokens = whisper_full_n_tokens(ctx, i);
+        for (int j = 0; j < tokens; j++) {
+            if (whisper_full_get_token_id(ctx, i, j) >= eot) continue; // special tokens, not text
+            pSum += whisper_full_get_token_p(ctx, i, j);
+            pCount++;
+        }
     }
+    const float confidence = pCount > 0 ? (float) (pSum / pCount) : 0.0f;
 
     jclass stringClass = env->FindClass("java/lang/String");
-    jobjectArray out = env->NewObjectArray(4, stringClass, nullptr);
+    jobjectArray out = env->NewObjectArray(5, stringClass, nullptr);
     env->SetObjectArrayElement(out, 0, env->NewStringUTF(language.c_str()));
     env->SetObjectArrayElement(out, 1, env->NewStringUTF(text.c_str()));
     env->SetObjectArrayElement(out, 2, env->NewStringUTF(std::to_string(noSpeech).c_str()));
     env->SetObjectArrayElement(out, 3, env->NewStringUTF(std::to_string(languageProb).c_str()));
+    env->SetObjectArrayElement(out, 4, env->NewStringUTF(std::to_string(confidence).c_str()));
     return out;
 }
 

@@ -19,8 +19,10 @@ class WhisperEngine private constructor(private var handle: Long) : Closeable {
         val text: String,
         /** Whisper's own estimate that there was no speech at all (0..1); high = probably made-up text. */
         val noSpeechProbability: Float,
-        /** How sure Whisper is about the language (0..1). */
+        /** How sure Whisper is about the language (0..1), or -1 if it was clear without asking. */
         val languageProbability: Float,
+        /** Average probability of the text's tokens (0..1): low when Whisper was guessing. */
+        val confidence: Float,
     )
 
     /**
@@ -31,7 +33,7 @@ class WhisperEngine private constructor(private var handle: Long) : Closeable {
     fun transcribe(audio: FloatArray, allowedLanguages: List<String>, threads: Int = 4): Transcript? {
         check(handle != 0L) { "closed" }
         val r = nativeTranscribe(handle, audio, allowedLanguages.toTypedArray(), threads) ?: return null
-        return Transcript(r[0], r[1].trim(), r[2].toFloatOrNull() ?: 0f, r[3].toFloatOrNull() ?: 0f)
+        return Transcript(r[0], r[1].trim(), r[2].toFloatOrNull() ?: 0f, r[3].toFloatOrNull() ?: 0f, r[4].toFloatOrNull() ?: 0f)
     }
 
     override fun close() {

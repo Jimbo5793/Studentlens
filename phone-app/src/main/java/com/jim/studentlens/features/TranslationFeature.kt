@@ -28,6 +28,7 @@ import com.google.mlkit.nl.translate.TranslatorOptions
 import com.jim.studentlens.Diagnostics
 import com.jim.studentlens.display.GlassesHud
 import com.jim.studentlens.speech.SpeechSegmenter
+import com.jim.studentlens.speech.TranscriptFilter
 import com.jim.studentlens.whisper.WhisperEngine
 import com.jim.studentlens.whisper.WhisperModel
 import java.util.Locale
@@ -382,10 +383,17 @@ class TranslationFeature(
                     continue
                 }
                 val language = Language.ofWhisper(t.language) ?: continue
-                diagnostics.log("translation: heard ${language.tag} (%.2f), %.1f s audio in %d ms".format(Locale.US,
-                    t.languageProbability, piece.size / 16_000f, ms))
-                diagnostics.log("translation: text \"${t.text}\"")
-                main.post { onHeard(language, t.text) }
+                val text = TranscriptFilter.collapseRepeats(t.text)
+                diagnostics.log("translation: heard ${language.tag} (language %.2f, words %.2f), %.1f s audio in %d ms".format(Locale.US,
+                    t.languageProbability, t.confidence, piece.size / 16_000f, ms))
+                diagnostics.log("translation: text \"$text\"")
+                val mine = myLanguage
+                if (language != mine && !TranscriptFilter.isTrustedForeign(language.whisper, mine.whisper, t.languageProbability, t.confidence)) {
+                    // Whisper was guessing: most likely the teacher, or noise – show nothing
+                    diagnostics.log("translation: not sure it was ${language.tag} – not shown")
+                    continue
+                }
+                main.post { onHeard(language, text) }
             }
         } finally {
             engine.close()
