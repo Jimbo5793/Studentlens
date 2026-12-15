@@ -48,6 +48,12 @@ class PhonePanel(private val view: TextView) {
 
     private val sections = linkedMapOf<String, String>()
 
+    init {
+        // Longer than its 8 lines: scroll it with a finger
+        view.movementMethod = android.text.method.ScrollingMovementMethod()
+        view.isVerticalScrollBarEnabled = true
+    }
+
     fun set(key: String, text: String?) {
         if (text.isNullOrBlank()) sections.remove(key) else sections[key] = text
         view.text = sections.values.joinToString("\n\n")

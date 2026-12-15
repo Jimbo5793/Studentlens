@@ -91,6 +91,8 @@ class FeatureSwitcher(
             when (gesture) {
                 Gesture.SWIPE_LEFT -> "◀ SWIPE"
                 Gesture.SWIPE_RIGHT -> "SWIPE ▶"
+                Gesture.SWIPE_UP -> "▲ SCROLL"
+                Gesture.SWIPE_DOWN -> "▼ SCROLL"
                 Gesture.OPEN_PALM -> "✋"
             },
             durationMs = 800,

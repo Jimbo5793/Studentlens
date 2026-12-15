@@ -117,6 +117,10 @@ class GlassesOverlayView(context: Context) : View(context) {
     private var panelHeader: String? = null
     private var panelLines: List<String> = emptyList()
     private var panelScroll = 0
+
+    /** How many lines the panel's text can scroll (known after drawing; 0 = it all fits). */
+    var panelMaxScroll = 0
+        private set
     private var subtitles: List<String> = emptyList()
     private var markers: List<Marker> = emptyList()
     private var markerFrameW = 0
@@ -279,7 +283,8 @@ class GlassesOverlayView(context: Context) : View(context) {
         }
         panelPaint.textSize = h * 0.045f
         val wrapped = panelLines.flatMap { TextWrap.wrap(it, panelPaint, maxWidth) }
-        val first = panelScroll.coerceIn(0, (wrapped.size - PANEL_LINES).coerceAtLeast(0))
+        panelMaxScroll = (wrapped.size - PANEL_LINES).coerceAtLeast(0)
+        val first = panelScroll.coerceIn(0, panelMaxScroll)
         for (line in wrapped.drop(first).take(PANEL_LINES)) {
             y += panelPaint.textSize * 1.25f
             canvas.drawText(line, left, y, panelPaint)

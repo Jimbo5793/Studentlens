@@ -71,9 +71,21 @@ class GestureDetectorTest {
     }
 
     @Test
-    fun anUpDownMoveIsNoSwipe() {
+    fun movingTheHandUpOrDownIsAnUpOrDownSwipe() {
+        var g: Gesture? = null
+        val up = GestureDetector()
+        for (i in 0..10) g = up.update(i * 33L, hand(0.5f, 0.8f - i * 0.03f, open = false)) ?: g
+        assertEquals(Gesture.SWIPE_UP, g)
+        g = null
+        val down = GestureDetector()
+        for (i in 0..10) g = down.update(i * 33L, hand(0.5f, 0.3f + i * 0.03f, open = false)) ?: g
+        assertEquals(Gesture.SWIPE_DOWN, g)
+    }
+
+    @Test
+    fun aDiagonalMoveIsNoSwipe() {
         val d = GestureDetector()
-        for (i in 0..10) assertNull(d.update(i * 33L, hand(0.5f + i * 0.02f, 0.2f + i * 0.05f, open = false)))
+        for (i in 0..10) assertNull(d.update(i * 33L, hand(0.3f + i * 0.03f, 0.3f + i * 0.03f, open = false)))
     }
 
     @Test

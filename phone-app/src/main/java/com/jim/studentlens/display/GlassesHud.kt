@@ -87,6 +87,9 @@ class GlassesHud(private val context: Context) : Display {
         overlay?.setPanel(header, lines, scroll)
     }
 
+    /** How far the panel's text can scroll, or null if the glasses aren't connected. Call on the main thread. */
+    val panelMaxScroll: Int? get() = overlay?.panelMaxScroll
+
     /** Subtitles at the bottom; empty hides them. Call on the main thread. */
     fun setSubtitles(lines: List<String>) {
         subtitles = lines

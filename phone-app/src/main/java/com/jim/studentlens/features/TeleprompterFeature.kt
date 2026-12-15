@@ -23,7 +23,8 @@ import kotlin.concurrent.thread
  * slide's own text. Long text scrolls up slowly.
  *
  * Gestures: swipe left = next slide, swipe right = previous (or the other way
- * round, see actions), open palm = pause / resume scrolling.
+ * round, see actions); hand up = scroll on (the text moves up), hand down =
+ * scroll back; open palm = pause / resume the automatic scrolling.
  *
  * Only the text is kept (teleprompter.json in the app's private storage), not
  * the file, so it is there again after a restart.
@@ -48,6 +49,8 @@ class TeleprompterFeature(
     private var slides: List<Slide> = emptyList()
     private var index = 0
     private var scroll = 0
+    /** After a manual scroll, the automatic scrolling waits until this time. */
+    private var manualUntilMs = 0L
     private var paused = false
     private val prefs = activity.getSharedPreferences("teleprompter", 0)
     private var swipeLeftIsNext: Boolean
@@ -58,8 +61,8 @@ class TeleprompterFeature(
     private val handler = Handler(Looper.getMainLooper())
     private val ticker = object : Runnable {
         override fun run() {
-            if (!paused) {
-                scroll = (scroll + 1).coerceAtMost(MAX_SCROLL)
+            if (!paused && android.os.SystemClock.elapsedRealtime() >= manualUntilMs) {
+                scroll = (scroll + 1).coerceAtMost(maxScroll())
                 show()
             }
             handler.postDelayed(this, SCROLL_EVERY_MS)
@@ -93,6 +96,8 @@ class TeleprompterFeature(
         "Open presentation…" to ::openFile,
         "Next slide" to { go(1) },
         "Previous slide" to { go(-1) },
+        "Scroll on" to { scrollBy(SCROLL_STEP) },
+        "Scroll back" to { scrollBy(-SCROLL_STEP) },
         (if (paused) "Resume scrolling" else "Pause scrolling") to ::togglePause,
         "Go to slide…" to ::chooseSlide,
         "Swipe direction: ${if (swipeLeftIsNext) "left = next" else "right = next"} (change)" to {
@@ -105,9 +110,28 @@ class TeleprompterFeature(
         when (gesture) {
             Gesture.SWIPE_LEFT -> go(if (swipeLeftIsNext) 1 else -1)
             Gesture.SWIPE_RIGHT -> go(if (swipeLeftIsNext) -1 else 1)
+            Gesture.SWIPE_UP -> scrollBy(SCROLL_STEP)
+            Gesture.SWIPE_DOWN -> scrollBy(-SCROLL_STEP)
             Gesture.OPEN_PALM -> togglePause()
         }
     }
+
+    /** Manual scrolling: [lines] on (positive) or back; the automatic scrolling waits a while. */
+    private fun scrollBy(lines: Int) {
+        if (slides.isEmpty()) return
+        val max = maxScroll()
+        val next = (scroll.coerceAtMost(max) + lines).coerceIn(0, max)
+        if (next == scroll) {
+            hud.flash(if (lines > 0) "END OF NOTES" else "TOP OF NOTES", 1000)
+            return
+        }
+        scroll = next
+        manualUntilMs = android.os.SystemClock.elapsedRealtime() + MANUAL_PAUSE_MS
+        show()
+    }
+
+    /** How far the text can scroll in the glasses (as wrapped there); a generous limit without glasses. */
+    private fun maxScroll(): Int = hud.panelMaxScroll ?: MAX_SCROLL
 
     private fun openFile() {
         open.launch(arrayOf(PPTX_MIME, "application/octet-stream"))
@@ -240,5 +264,9 @@ class TeleprompterFeature(
         /** ...then one line this often. */
         const val SCROLL_EVERY_MS = 2500L
         const val MAX_SCROLL = 200
+        /** Lines per up/down swipe (the glasses show 5 at a time). */
+        const val SCROLL_STEP = 3
+        /** After a manual scroll, the automatic scrolling waits this long. */
+        const val MANUAL_PAUSE_MS = 10_000L
     }
 }

@@ -10,17 +10,20 @@ enum class Gesture {
     /** The hand moved quickly to the left (as the wearer sees it – the camera faces forward). */
     SWIPE_LEFT,
     SWIPE_RIGHT,
+    /** The hand moved quickly upwards. */
+    SWIPE_UP,
+    SWIPE_DOWN,
     /** An open hand (all five fingers out) held still for a moment. */
     OPEN_PALM,
 }
 
 /** Tunable numbers for [GestureDetector]. */
 data class GestureConfig(
-    /** A swipe must cover at least this fraction of the image width... */
+    /** A swipe must cover at least this fraction of the image width (height, for up/down)... */
     val swipeMinDistance: Float = 0.2f,
     /** ...within this time. */
     val swipeWindowMs: Long = 600,
-    /** ...and be at least this many times more sideways than up/down. */
+    /** ...and be at least this many times more along its direction than across it. */
     val swipeMinStraightness: Float = 2f,
     /** No new gesture this soon after one (the hand coming back must not swipe the other way). */
     val cooldownMs: Long = 800,
@@ -34,8 +37,9 @@ data class GestureConfig(
  * Turns hand landmarks (MediaPipe's 21 points per hand, one hand per frame)
  * into gestures. Our own rules, no trained model:
  *
- *  - Swipe: the palm centre moves at least swipeMinDistance sideways within
- *    swipeWindowMs, mostly horizontally.
+ *  - Swipe: the palm centre moves at least swipeMinDistance within
+ *    swipeWindowMs, mostly in one direction: left, right, up or down.
+ *    A diagonal movement is none of them.
  *  - Open palm: the four fingers are straight (each tip farther from the wrist
  *    than its middle joint) and the thumb is spread, held still for palmHoldMs.
  *    Fires once; the hand must close or leave before it fires again.
@@ -77,6 +81,11 @@ class GestureDetector(private val config: GestureConfig = GestureConfig()) {
         if (!coolingDown && abs(dx) >= config.swipeMinDistance && abs(dx) >= config.swipeMinStraightness * abs(dy)) {
             fired(timeMs)
             return if (dx < 0) Gesture.SWIPE_LEFT else Gesture.SWIPE_RIGHT
+        }
+        // Image y grows downwards: moving the hand up makes dy negative
+        if (!coolingDown && abs(dy) >= config.swipeMinDistance && abs(dy) >= config.swipeMinStraightness * abs(dx)) {
+            fired(timeMs)
+            return if (dy < 0) Gesture.SWIPE_UP else Gesture.SWIPE_DOWN
         }
 
         // Open palm, held still
