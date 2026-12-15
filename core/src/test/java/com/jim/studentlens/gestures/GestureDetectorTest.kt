@@ -145,4 +145,33 @@ class GestureDetectorTest {
         repeat(30) { d.update(t, ringHand(0.5f, 0.5f))?.let { gestures += it }; t += 33 }
         assertEquals(2, gestures.count { it is Gesture.Ring })
     }
+
+    @Test
+    fun scrollingByMovingTheHandUpAndDownOnlyScrollsOneWay() {
+        // Up, back down, up, back down – as seen on the phone; each stroke 0.33 s
+        val d = GestureDetector()
+        val gestures = mutableListOf<Gesture>()
+        var t = 0L
+        repeat(10) { d.update(t, hand(0.5f, 0.8f, open = true)); t += 33 } // hand raised into view, held
+        repeat(2) {
+            for (i in 0..10) { d.update(t, hand(0.5f, 0.8f - i * 0.03f, open = true))?.let { gestures += it }; t += 33 }
+            for (i in 0..10) { d.update(t, hand(0.5f, 0.5f + i * 0.03f, open = true))?.let { gestures += it }; t += 33 }
+        }
+        assertEquals(listOf(Gesture.SWIPE_UP, Gesture.SWIPE_UP), gestures)
+    }
+
+    @Test
+    fun raisingTheHandIntoViewIsNoSwipe() {
+        val d = GestureDetector()
+        // The hand appears and keeps rising for 0.2 s, then stops
+        for (i in 0..6) assertNull(d.update(i * 33L, hand(0.5f, 0.9f - i * 0.06f, open = true)))
+    }
+
+    @Test
+    fun aSlantedMoveIsNeitherSwipeNorScroll() {
+        val d = GestureDetector()
+        repeat(10) { d.update(it * 33L, hand(0.3f, 0.7f, open = false)) }
+        // 0.3 across, 0.15 up: twice as much sideways, but not 2.5 times
+        for (i in 0..10) assertNull(d.update(330 + i * 33L, hand(0.3f + i * 0.03f, 0.7f - i * 0.015f, open = false)))
+    }
 }

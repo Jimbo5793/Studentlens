@@ -20,11 +20,11 @@ import kotlin.concurrent.thread
 /**
  * Teleprompter: the text of a PowerPoint presentation, slide by slide, in the
  * top of the glasses – the speaker notes if the slide has any, otherwise the
- * slide's own text. Long text scrolls up slowly.
+ * slide's own text. Text only scrolls when the teacher scrolls it (no automatic scrolling).
  *
  * Gestures: swipe left = next slide, swipe right = previous (or the other way
  * round, see actions); hand up = scroll on (the text moves up), hand down =
- * scroll back. (Pausing the automatic scrolling is in the actions.)
+ * scroll back.
  *
  * Only the text is kept (teleprompter.json in the app's private storage), not
  * the file, so it is there again after a restart.
@@ -49,25 +49,12 @@ class TeleprompterFeature(
     private var slides: List<Slide> = emptyList()
     private var index = 0
     private var scroll = 0
-    /** After a manual scroll, the automatic scrolling waits until this time. */
-    private var manualUntilMs = 0L
-    private var paused = false
     private val prefs = activity.getSharedPreferences("teleprompter", 0)
     private var swipeLeftIsNext: Boolean
         get() = prefs.getBoolean("left_is_next", true)
         set(value) = prefs.edit().putBoolean("left_is_next", value).apply()
 
     private val file = File(activity.filesDir, "teleprompter.json")
-    private val handler = Handler(Looper.getMainLooper())
-    private val ticker = object : Runnable {
-        override fun run() {
-            if (!paused && android.os.SystemClock.elapsedRealtime() >= manualUntilMs) {
-                scroll = (scroll + 1).coerceAtMost(maxScroll())
-                show()
-            }
-            handler.postDelayed(this, SCROLL_EVERY_MS)
-        }
-    }
 
     private val open = activity.registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) load(uri)
@@ -77,20 +64,17 @@ class TeleprompterFeature(
         isOn = true
         if (slides.isEmpty()) restore()
         if (slides.isEmpty()) openFile()
-        handler.removeCallbacks(ticker)
-        handler.postDelayed(ticker, FIRST_SCROLL_MS)
         show()
     }
 
     override fun turnOff() {
         isOn = false
-        handler.removeCallbacks(ticker)
         hud.setPanel(null, emptyList(), 0)
         panel.set(key, null)
     }
 
     override fun status(): String =
-        if (slides.isEmpty()) "PROMPTER (no file)" else "PROMPTER ${index + 1}/${slides.size}" + if (paused) " ‖" else ""
+        if (slides.isEmpty()) "PROMPTER (no file)" else "PROMPTER ${index + 1}/${slides.size}"
 
     override fun actions() = listOf(
         "Open presentation…" to ::openFile,
@@ -98,7 +82,6 @@ class TeleprompterFeature(
         "Previous slide" to { go(-1) },
         "Scroll on" to { scrollBy(SCROLL_STEP) },
         "Scroll back" to { scrollBy(-SCROLL_STEP) },
-        (if (paused) "Resume scrolling" else "Pause scrolling") to ::togglePause,
         "Go to slide…" to ::chooseSlide,
         "Swipe direction: ${if (swipeLeftIsNext) "left = next" else "right = next"} (change)" to {
             swipeLeftIsNext = !swipeLeftIsNext
@@ -116,7 +99,7 @@ class TeleprompterFeature(
         }
     }
 
-    /** Manual scrolling: [lines] on (positive) or back; the automatic scrolling waits a while. */
+    /** Scrolling: [lines] on (positive) or back. */
     private fun scrollBy(lines: Int) {
         if (slides.isEmpty()) return
         val max = maxScroll()
@@ -126,7 +109,6 @@ class TeleprompterFeature(
             return
         }
         scroll = next
-        manualUntilMs = android.os.SystemClock.elapsedRealtime() + MANUAL_PAUSE_MS
         show()
     }
 
@@ -147,15 +129,7 @@ class TeleprompterFeature(
         }
         index = next
         scroll = 0
-        handler.removeCallbacks(ticker)
-        handler.postDelayed(ticker, FIRST_SCROLL_MS)
         save()
-        show()
-    }
-
-    private fun togglePause() {
-        paused = !paused
-        hud.flash(if (paused) "PAUSED" else "RESUMED", 1000)
         show()
     }
 
@@ -176,8 +150,7 @@ class TeleprompterFeature(
             hud.setPanel("TELEPROMPTER · open a presentation on the phone", emptyList(), 0)
             panel.set(key, null)
         } else {
-            val header = "${slide.number}/${slides.size}" + (slide.title?.let { " · ${it.uppercase()}" } ?: "") +
-                if (paused) "  ‖ PAUSED" else ""
+            val header = "${slide.number}/${slides.size}" + (slide.title?.let { " · ${it.uppercase()}" } ?: "")
             val lines = slide.prompt.ifEmpty { listOf("(no text on this slide)") }
             hud.setPanel(header, lines, scroll)
             panel.set(key, header + "\n" + lines.joinToString("\n"))
@@ -206,7 +179,6 @@ class TeleprompterFeature(
                         slides = result
                         index = 0
                         scroll = 0
-                        paused = false
                         save()
                         toast("${result.size} slides · ${result.count { it.notes.isNotEmpty() }} with speaker notes")
                         show()
@@ -257,20 +229,10 @@ class TeleprompterFeature(
 
     private fun toast(text: String) = Toast.makeText(activity, text, Toast.LENGTH_LONG).show()
 
-    override fun release() {
-        handler.removeCallbacks(ticker)
-    }
-
     private companion object {
         const val PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-        /** Time to read the first lines before scrolling starts... */
-        const val FIRST_SCROLL_MS = 6000L
-        /** ...then one line this often. */
-        const val SCROLL_EVERY_MS = 2500L
         const val MAX_SCROLL = 200
         /** Lines per up/down swipe (the glasses show 5 at a time). */
         const val SCROLL_STEP = 3
-        /** After a manual scroll, the automatic scrolling waits this long. */
-        const val MANUAL_PAUSE_MS = 10_000L
     }
 }

@@ -28,10 +28,18 @@ data class GestureConfig(
     val swipeMinDistance: Float = 0.2f,
     /** ...within this time. */
     val swipeWindowMs: Long = 600,
-    /** ...and be at least this many times more along its direction than across it. */
-    val swipeMinStraightness: Float = 2f,
-    /** No new gesture this soon after one (the hand coming back must not swipe the other way). */
-    val cooldownMs: Long = 800,
+    /** ...and be at least this many times more along its direction than across it (else it is nothing). */
+    val swipeMinStraightness: Float = 2.5f,
+    /** No new gesture this soon after one. */
+    val cooldownMs: Long = 500,
+    /**
+     * After a swipe, the opposite direction is ignored this long: bringing the hand
+     * back is not a swipe. (Seen on the phone: scrolling by moving the hand up and
+     * down gave UP, DOWN, UP – each return undid the scroll.)
+     */
+    val oppositeBlockMs: Long = 1500,
+    /** Swipes count only once the hand has been in view this long (raising it into view is a movement too). */
+    val settleMs: Long = 300,
     /** A ring must be held this long... */
     val ringHoldMs: Long = 400,
     /** ...moving at most this many hand sizes meanwhile (aiming, not waving). */
@@ -44,7 +52,8 @@ data class GestureConfig(
  *
  *  - Swipe: the palm centre moves at least swipeMinDistance within
  *    swipeWindowMs, mostly in one direction: left, right, up or down.
- *    A diagonal movement is none of them.
+ *    A slanted movement is none of them. Bringing the hand back (the opposite
+ *    direction, within oppositeBlockMs) and raising it into view don't count.
  *  - Ring: thumb tip and index fingertip touch, with an open loop between
  *    them, and the middle finger is up (an "OK" sign, so a closed fist with
  *    the thumb on the index finger isn't one); held still for ringHoldMs.
@@ -61,6 +70,8 @@ class GestureDetector(private val config: GestureConfig = GestureConfig()) {
 
     private val history = ArrayDeque<Sample>()
     private var lastGestureMs = Long.MIN_VALUE / 2
+    private var lastSwipe: Gesture? = null
+    private var handSinceMs: Long? = null
     private var ringSinceMs: Long? = null
     private var ringStart: Sample? = null
     private var ringFired = false
@@ -78,20 +89,32 @@ class GestureDetector(private val config: GestureConfig = GestureConfig()) {
         history.addLast(now)
         while (history.isNotEmpty() && timeMs - history.first().timeMs > config.swipeWindowMs) history.removeFirst()
 
+        val since = handSinceMs ?: timeMs.also { handSinceMs = it }
         val coolingDown = timeMs - lastGestureMs < config.cooldownMs
+        val settled = timeMs - since >= config.settleMs
 
         // Swipe: compare with the oldest position still in the window
         val first = history.first()
         val dx = now.x - first.x
         val dy = now.y - first.y
-        if (!coolingDown && abs(dx) >= config.swipeMinDistance && abs(dx) >= config.swipeMinStraightness * abs(dy)) {
-            fired(timeMs)
-            return if (dx < 0) Gesture.SWIPE_LEFT else Gesture.SWIPE_RIGHT
+        val swipe = when {
+            abs(dx) >= config.swipeMinDistance && abs(dx) >= config.swipeMinStraightness * abs(dy) ->
+                if (dx < 0) Gesture.SWIPE_LEFT else Gesture.SWIPE_RIGHT
+            // Image y grows downwards: moving the hand up makes dy negative
+            abs(dy) >= config.swipeMinDistance && abs(dy) >= config.swipeMinStraightness * abs(dx) ->
+                if (dy < 0) Gesture.SWIPE_UP else Gesture.SWIPE_DOWN
+            else -> null
         }
-        // Image y grows downwards: moving the hand up makes dy negative
-        if (!coolingDown && abs(dy) >= config.swipeMinDistance && abs(dy) >= config.swipeMinStraightness * abs(dx)) {
+        if (swipe != null && settled && !coolingDown) {
+            val comingBack = swipe == opposite(lastSwipe) && timeMs - lastGestureMs < config.oppositeBlockMs
+            if (comingBack) {
+                // Forget the return stroke, but don't start a pause: the next real stroke follows at once
+                history.clear()
+                return null
+            }
             fired(timeMs)
-            return if (dy < 0) Gesture.SWIPE_UP else Gesture.SWIPE_DOWN
+            lastSwipe = swipe
+            return swipe
         }
 
         // Ring, held still
@@ -122,12 +145,21 @@ class GestureDetector(private val config: GestureConfig = GestureConfig()) {
 
     private fun reset() {
         history.clear()
+        handSinceMs = null
         ringSinceMs = null
         ringStart = null
         ringFired = false
     }
 
     companion object {
+        private fun opposite(g: Gesture?): Gesture? = when (g) {
+            Gesture.SWIPE_LEFT -> Gesture.SWIPE_RIGHT
+            Gesture.SWIPE_RIGHT -> Gesture.SWIPE_LEFT
+            Gesture.SWIPE_UP -> Gesture.SWIPE_DOWN
+            Gesture.SWIPE_DOWN -> Gesture.SWIPE_UP
+            else -> null
+        }
+
         /** The joints around the hole of a thumb–index ring. */
         private val RING_POINTS = intArrayOf(2, 3, 4, 5, 6, 7, 8)
 
