@@ -30,6 +30,7 @@ set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+fp16" CACHE STRING "" FORCE)
 
 add_subdirectory(whisper.cpp)
 
-add_library(whisper_jni SHARED whisper_jni.cpp)
+# speech_engine.cpp is shared with the test bench (../../../bench), so the bench measures this exact code
+add_library(whisper_jni SHARED whisper_jni.cpp speech_engine.cpp)
 target_link_libraries(whisper_jni PRIVATE whisper log android)
 target_link_options(whisper_jni PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)

@@ -1,4 +1,4 @@
-package com.jim.studentlens.speech
+package com.jim.studentlens.translation
 
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -25,8 +25,10 @@ data class SegmenterConfig(
     val startBlocks: Int = 3,
     /** A sentence ends after this much quiet... */
     val endSilenceMs: Int = 700,
-    /** ...or when it gets this long (subtitles must not lag far behind). */
+    /** ...or when it gets this long (subtitles must not lag far behind)... */
     val maxSegmentMs: Int = 8_000,
+    /** ...then cut at the quietest moment of its last stretch this long, not mid-word. */
+    val cutSearchMs: Int = 1_500,
     /** Shorter pieces are dropped (Whisper invents words for tiny snippets). */
     val minSegmentMs: Int = 500,
     /** Audio kept from just before speech started, so the first syllable isn't cut. */
@@ -39,11 +41,16 @@ data class SegmenterConfig(
  *
  * Simple and predictable, no model: the loudness of each 30 ms block is
  * compared with a slowly adapting background-noise level. Speech starts after
- * a few loud blocks in a row and ends after a pause; very long speech is cut
- * so subtitles keep up.
+ * a few loud blocks in a row and ends after a pause. Speech without a pause
+ * (common with people talking around) is cut at maxSegmentMs so subtitles keep
+ * up – at the quietest moment near the limit – and the rest goes on as the
+ * next piece, marked [Piece.continued]: same speaker, same language.
  *
  * Not thread-safe: feed it from the recording thread.
  */
+/** One piece of speech (16 kHz, -1..1). [continued]: carries straight on from the previous piece, which was cut. */
+class Piece(val audio: FloatArray, val continued: Boolean)
+
 class SpeechSegmenter(private val config: SegmenterConfig = SegmenterConfig()) {
 
     private val blockSize = config.sampleRate * config.blockMs / 1000
@@ -56,6 +63,9 @@ class SpeechSegmenter(private val config: SegmenterConfig = SegmenterConfig()) {
     private var inSpeech = false
     private val preRoll = ArrayDeque<ShortArray>()
     private val segment = ArrayList<ShortArray>()
+    private val levels = ArrayList<Float>()
+    /** The piece being collected continues one that was cut. */
+    private var continuing = false
 
     /** Background noise level right now (for the settings screen / debugging). */
     val noiseLevel: Float get() = noise
@@ -69,9 +79,9 @@ class SpeechSegmenter(private val config: SegmenterConfig = SegmenterConfig()) {
     /** The level a block must reach right now to count as speech. */
     val speechThreshold: Float get() = max(noise * config.speechFactor, config.minSpeechLevel)
 
-    /** Feeds [count] samples; returns the finished pieces of speech (as floats -1..1), usually none. */
-    fun feed(samples: ShortArray, count: Int = samples.size): List<FloatArray> {
-        val done = mutableListOf<FloatArray>()
+    /** Feeds [count] samples; returns the finished pieces of speech, usually none. */
+    fun feed(samples: ShortArray, count: Int = samples.size): List<Piece> {
+        val done = mutableListOf<Piece>()
         var i = 0
         while (i < count) {
             val n = minOf(blockSize - pendingCount, count - i)
@@ -87,13 +97,13 @@ class SpeechSegmenter(private val config: SegmenterConfig = SegmenterConfig()) {
     }
 
     /** Ends any speech in progress (e.g. listening stopped) and returns it if long enough. */
-    fun flush(): FloatArray? {
-        val out = if (inSpeech) finish() else null
+    fun flush(): Piece? {
+        val out = if (inSpeech) finish(segment.size - trailingQuietBlocks()) else null
         reset()
         return out
     }
 
-    private fun block(b: ShortArray): FloatArray? {
+    private fun block(b: ShortArray): Piece? {
         val level = rms(b)
         if (level > peak) peak = level
         val loud = level >= max(noise * config.speechFactor, config.minSpeechLevel)
@@ -108,33 +118,60 @@ class SpeechSegmenter(private val config: SegmenterConfig = SegmenterConfig()) {
                 inSpeech = true
                 quietMs = 0
                 segment.clear()
-                segment.addAll(preRoll)
+                levels.clear()
+                for (p in preRoll) {
+                    segment += p
+                    levels += rms(p)
+                }
                 preRoll.clear()
             }
             return null
         }
 
         segment += b
+        levels += level
         quietMs = if (loud) 0 else quietMs + config.blockMs
-        val lengthMs = segment.size * config.blockMs
-        return if (quietMs >= config.endSilenceMs || lengthMs >= config.maxSegmentMs) {
-            val out = finish()
+        if (quietMs >= config.endSilenceMs) {
+            val out = finish(segment.size - trailingQuietBlocks())
             reset()
-            out
-        } else null
+            return out
+        }
+        if (segment.size * config.blockMs >= config.maxSegmentMs) return cut()
+        return null
     }
 
-    private fun finish(): FloatArray? {
-        // Leave out the trailing silence, but keep a little of it
-        val keepBlocks = segment.size - maxOf(0, quietMs / config.blockMs - 3)
-        val speechMs = keepBlocks * config.blockMs
-        if (speechMs < config.minSegmentMs) return null
+    /** Speech too long without a pause: cut at the quietest block near the end, keep the rest going. */
+    private fun cut(): Piece? {
+        val searchBlocks = config.cutSearchMs / config.blockMs
+        val from = maxOf(config.minSegmentMs / config.blockMs, segment.size - searchBlocks)
+        var at = segment.size
+        for (k in from until segment.size) if (at == segment.size || levels[k] < levels[at]) at = k
+        val out = finish(at + 1)
+        val restBlocks = segment.subList(at + 1, segment.size).toList()
+        val restLevels = levels.subList(at + 1, levels.size).toList()
+        segment.clear()
+        levels.clear()
+        segment += restBlocks
+        levels += restLevels
+        quietMs = 0
+        continuing = true
+        return out
+    }
+
+    /** Silence at the end to leave out (a little is kept). */
+    private fun trailingQuietBlocks() = maxOf(0, quietMs / config.blockMs - 3)
+
+    /** The first [keepBlocks] blocks as a piece, or null if too short. */
+    private fun finish(keepBlocks: Int): Piece? {
+        val continued = continuing
+        continuing = false
+        if (keepBlocks * config.blockMs < config.minSegmentMs) return null
         val out = FloatArray(keepBlocks * blockSize)
         for (k in 0 until keepBlocks) {
             val b = segment[k]
             for (j in b.indices) out[k * blockSize + j] = b[j] / 32768f
         }
-        return out
+        return Piece(out, continued)
     }
 
     private fun reset() {
@@ -142,8 +179,10 @@ class SpeechSegmenter(private val config: SegmenterConfig = SegmenterConfig()) {
         loudRun = 0
         quietMs = 0
         segment.clear()
+        levels.clear()
         preRoll.clear()
         pendingCount = 0
+        continuing = false
     }
 
     private fun rms(b: ShortArray): Float {

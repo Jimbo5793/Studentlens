@@ -1,0 +1,4 @@
+build/
+models/
+# Recorded voices stay on this Mac only
+clips/

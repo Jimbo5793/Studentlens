@@ -41,7 +41,7 @@ android {
 
 dependencies {
     implementation(project(":core"))
-    implementation(project(":whisper"))
+    implementation(project(":translation"))
 
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.activity:activity-ktx:1.8.1")
@@ -60,9 +60,6 @@ dependencies {
     // Hand tracking for gestures: Google MediaPipe's hand landmarker (an existing
     // model, assets/hand_landmarker.task); the gestures themselves are our own rules.
     implementation("com.google.mediapipe:tasks-vision:0.10.35")
-
-    // Offline translation English / Russian / Chinese (models downloaded once, then on-device)
-    implementation("com.google.mlkit:translate:17.0.3")
 
     // Plain JVM tests (src/test) for code that needs no Android, e.g. the log files
     testImplementation("junit:junit:4.13.2")

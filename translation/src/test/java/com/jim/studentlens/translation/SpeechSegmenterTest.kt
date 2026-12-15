@@ -1,6 +1,7 @@
-package com.jim.studentlens.speech
+package com.jim.studentlens.translation
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,9 +17,11 @@ class SpeechSegmenterTest {
         ShortArray(rate * ms / 1000) { (amplitude * sin(2 * PI * 220 * it / rate)).toInt().toShort() }
 
     /** Feeds in 20 ms chunks, like a microphone. */
-    private fun SpeechSegmenter.play(vararg parts: ShortArray): List<FloatArray> {
+    private fun SpeechSegmenter.play(vararg parts: ShortArray): List<FloatArray> = playPieces(*parts).map { it.audio }
+
+    private fun SpeechSegmenter.playPieces(vararg parts: ShortArray): List<Piece> {
         val all = parts.reduce { a, b -> a + b }
-        val out = mutableListOf<FloatArray>()
+        val out = mutableListOf<Piece>()
         var i = 0
         while (i < all.size) {
             val n = minOf(320, all.size - i)
@@ -65,7 +68,7 @@ class SpeechSegmenterTest {
         val s = SpeechSegmenter()
         s.play(quiet(500), tone(1200))
         val piece = s.flush()
-        assertTrue(piece != null && piece.size >= rate)
+        assertTrue(piece != null && piece.audio.size >= rate)
     }
 
     @Test
@@ -83,5 +86,22 @@ class SpeechSegmenterTest {
     @Test
     fun aQuietSpeakerIsHeard() {
         assertEquals(1, SpeechSegmenter().play(quiet(1000), tone(1500, 600), quiet(1000)).size)
+    }
+
+    @Test
+    fun longSpeechIsCutAtTheQuietestMomentAndTheRestContinues() {
+        // 7 s of speech, a 120 ms dip (too short to end it), 3 s more – the cut must fall in the dip
+        val pieces = SpeechSegmenter().playPieces(quiet(500), tone(7000), tone(120, 200), tone(3000), quiet(1500))
+        assertEquals(2, pieces.size)
+        assertFalse(pieces[0].continued)
+        assertTrue(pieces[1].continued)
+        val firstSeconds = pieces[0].audio.size / rate.toFloat()
+        assertTrue("cut in the dip at ~7.3 s, was $firstSeconds", firstSeconds in 7.1f..7.5f)
+    }
+
+    @Test
+    fun aPieceAfterAPauseIsNotAContinuation() {
+        val pieces = SpeechSegmenter().playPieces(quiet(500), tone(1500), quiet(1000), tone(1500), quiet(1000))
+        assertEquals(listOf(false, false), pieces.map { it.continued })
     }
 }

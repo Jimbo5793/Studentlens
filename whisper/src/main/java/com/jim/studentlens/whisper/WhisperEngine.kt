@@ -4,36 +4,37 @@ import java.io.Closeable
 import java.io.File
 
 /**
- * OpenAI's Whisper speech recognition, running offline on the phone through
- * whisper.cpp. Uses an existing multilingual model (ggml format, see
- * [WhisperModel]) – nothing is trained.
+ * OpenAI's Whisper speech recognition, offline on the phone through whisper.cpp,
+ * with an existing multilingual model (see [WhisperModel]) – nothing is trained.
+ *
+ * [hear] runs src/main/cpp/speech_engine.cpp, the same code the test bench
+ * (whisper/bench) measures on the Mac: Whisper's language detector ranks only
+ * the candidate languages, then the speech is transcribed in the winner.
  *
  * Not thread-safe: use one instance from one thread.
  */
-class WhisperEngine private constructor(private var handle: Long) : Closeable {
+class WhisperEngine private constructor(private var handle: Long, private val threads: Int) : Closeable {
 
-    /** What was said in one piece of audio. */
-    data class Transcript(
-        /** ISO code of the spoken language, one of those allowed (e.g. "ru"). */
+    /** What was heard in one piece of speech. */
+    data class Heard(
+        /** Whisper code of the chosen language, e.g. "ru". */
         val language: String,
         val text: String,
-        /** Whisper's own estimate that there was no speech at all (0..1); high = probably made-up text. */
-        val noSpeechProbability: Float,
-        /** How sure Whisper is about the language (0..1), or -1 if it was clear without asking. */
-        val languageProbability: Float,
-        /** Average probability of the text's tokens (0..1): low when Whisper was guessing. */
-        val confidence: Float,
+        /** Average probability of the words (0..1): low = noise or guessing. */
+        val wordConfidence: Float,
+        /** Detector score per candidate language, summing to 1. */
+        val detector: Map<String, Float>,
+        val ms: Int,
+        val detectorMs: Int,
     )
 
-    /**
-     * Transcribes [audio] (16 kHz mono, -1..1). The language is detected, but only
-     * [allowedLanguages] (Whisper codes such as "en", "ru", "zh") are considered.
-     * Null on failure.
-     */
-    fun transcribe(audio: FloatArray, allowedLanguages: List<String>, threads: Int = 4): Transcript? {
+    /** [languages]: candidate Whisper codes, the teacher's own first. Null on failure. */
+    fun hear(audio: FloatArray, languages: List<String>): Heard? {
         check(handle != 0L) { "closed" }
-        val r = nativeTranscribe(handle, audio, allowedLanguages.toTypedArray(), threads) ?: return null
-        return Transcript(r[0], r[1].trim(), r[2].toFloatOrNull() ?: 0f, r[3].toFloatOrNull() ?: 0f, r[4].toFloatOrNull() ?: 0f)
+        val r = nativeHear(handle, audio, languages.toTypedArray(), threads) ?: return null
+        if (r[0].isEmpty()) return null // nothing was transcribed
+        val detector = r[4].split(',').filter { '=' in it }.associate { it.substringBefore('=') to (it.substringAfter('=').toFloatOrNull() ?: 0f) }
+        return Heard(r[0], r[1].trim(), r[2].toFloatOrNull() ?: 0f, detector, r[5].toIntOrNull() ?: 0, r[6].toIntOrNull() ?: 0)
     }
 
     override fun close() {
@@ -46,11 +47,15 @@ class WhisperEngine private constructor(private var handle: Long) : Closeable {
             System.loadLibrary("whisper_jni")
         }
 
-        /** Loads a ggml model file (takes a second or two). Null if it can't be loaded. */
-        fun load(model: File): WhisperEngine? = nativeInit(model.absolutePath).takeIf { it != 0L }?.let(::WhisperEngine)
+        /** The detector's window: 512 = 10 s, the most accurate on the bench (whisper/bench/RESULTS.md). */
+        const val DETECTOR_WINDOW = 512
 
-        @JvmStatic private external fun nativeInit(modelPath: String): Long
+        /** Loads a ggml model file (a second or two). Null if it can't be loaded. */
+        fun load(model: File, threads: Int): WhisperEngine? =
+            nativeInit(model.absolutePath, DETECTOR_WINDOW, threads).takeIf { it != 0L }?.let { WhisperEngine(it, threads) }
+
+        @JvmStatic private external fun nativeInit(modelPath: String, detectAudioCtx: Int, threads: Int): Long
         @JvmStatic private external fun nativeFree(handle: Long)
-        @JvmStatic private external fun nativeTranscribe(handle: Long, audio: FloatArray, allowedLanguages: Array<String>, threads: Int): Array<String>?
+        @JvmStatic private external fun nativeHear(handle: Long, audio: FloatArray, languages: Array<String>, threads: Int): Array<String>?
     }
 }

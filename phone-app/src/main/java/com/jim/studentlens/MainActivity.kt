@@ -172,7 +172,7 @@ class MainActivity : ComponentActivity() {
             this,
             listOf(
                 TeleprompterFeature(this, glassesHud, panel, diagnostics, refresh),
-                TranslationFeature(this, glassesHud, panel, diagnostics, refresh),
+                TranslationFeature(this, glassesHud, panel, diagnostics, debugging = { settings.debugOverlay }, onChanged = refresh),
                 heatmap,
             ),
             gestures, glassesHud, findViewById(R.id.featureLine), diagnostics,
