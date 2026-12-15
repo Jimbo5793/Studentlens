@@ -100,6 +100,29 @@ class RecognitionPipeline(
     @Volatile
     var onFaceLogged: ((FaceLogEntry) -> Unit)? = null
 
+    /** Ring focus (see [focusAt]): where to aim instead of the crosshair, until when, and who to tell. */
+    private class Focus(val x: Float, val y: Float, val radius: Float, val untilMs: Long, val onRecognised: (Student) -> Unit) {
+        @Volatile var reported = false
+    }
+
+    @Volatile
+    private var focus: Focus? = null
+
+    /**
+     * Ring focus: for [durationMs], the face nearest ([x], [y]) – fractions of the image,
+     * the centre of the teacher's thumb-and-finger ring – is the selected face instead
+     * of the one at the crosshair: checked first, boxed, its card shown. [onRecognised]
+     * is called once (camera thread) when it is confidently named.
+     * Faces further than about two ring sizes from the centre don't count.
+     */
+    fun focusAt(x: Float, y: Float, radius: Float, durationMs: Long, onRecognised: (Student) -> Unit) {
+        focus = Focus(x, y, radius, SystemClock.elapsedRealtime() + durationMs, onRecognised)
+    }
+
+    fun clearFocus() {
+        focus = null
+    }
+
     /** Set by [requestOcclusionMap]: answered with the next frame that has a face at the crosshair. */
     @Volatile
     private var occlusionRequest: ((OcclusionMap?) -> Unit)? = null
@@ -203,6 +226,12 @@ class RecognitionPipeline(
         var checked = 0
         val made = HashMap<FaceResult, FloatArray>()
         val taker = attendance
+        val f = focus?.takeIf { t1 < it.untilMs }
+        if (f == null) focus = null
+        val aim = f?.let {
+            MultiFaceRecognizer.Aim(it.x * frame.width, it.y * frame.height,
+                maxDistance = maxOf(it.radius * frame.height * 2f, frame.width * 0.05f))
+        }
         val result = recognizer.process(
             faces, frame.width, frame.height, t1,
             candidates = mode.candidates(students),
@@ -215,6 +244,7 @@ class RecognitionPipeline(
             },
             modelId = matcher.modelId,
             attendanceWanted = { student -> taker?.isWaiting(student.id) == true },
+            aim = aim,
             makeTemplate = { face ->
                 val start = SystemClock.elapsedRealtime()
                 matcher.createTemplate(frame, face).also {
@@ -243,6 +273,10 @@ class RecognitionPipeline(
         logCardChange(primary?.student, status, totalMs)
 
         handleCapture(frame, faces, primary?.face)
+        if (f != null && !f.reported) primary?.student?.let { student ->
+            f.reported = true
+            f.onRecognised(student)
+        }
         onFaceLogged?.let { log -> logFaces(log, frame, result, mode) }
         occlusionRequest?.let { request ->
             primary?.face?.let { face ->

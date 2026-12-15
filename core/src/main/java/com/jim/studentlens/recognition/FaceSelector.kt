@@ -42,6 +42,13 @@ object FaceSelector {
         return if (onOther || clearlyCloser) closest else preferred
     }
 
+    /**
+     * Ring focus: the face nearest ([x], [y]) – the centre of the teacher's ring –
+     * if its box is within [maxDistance] pixels of it, else null.
+     */
+    fun nearest(faces: List<FaceResult>, x: Float, y: Float, maxDistance: Float): FaceResult? =
+        faces.minByOrNull { distance(it, x, y) }?.takeIf { distance(it, x, y) <= maxDistance }
+
     /** Distance from (cx, cy) to the face box; 0 if the point is inside it. */
     private fun distance(face: FaceResult, cx: Float, cy: Float): Float {
         val b = face.box

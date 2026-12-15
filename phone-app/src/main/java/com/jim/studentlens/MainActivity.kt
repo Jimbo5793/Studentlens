@@ -36,6 +36,7 @@ import com.jim.studentlens.enrolment.MultiCaptureEnrolment
 import com.jim.studentlens.enrolment.PhotoLoader
 import com.jim.studentlens.enrolment.SinglePhotoEnrolment
 import com.jim.studentlens.features.FeatureSwitcher
+import com.jim.studentlens.features.FocusFeature
 import com.jim.studentlens.features.HeatmapFeature
 import com.jim.studentlens.features.PhonePanel
 import com.jim.studentlens.features.TeleprompterFeature
@@ -174,6 +175,7 @@ class MainActivity : ComponentActivity() {
                 TeleprompterFeature(this, glassesHud, panel, diagnostics, refresh),
                 TranslationFeature(this, glassesHud, panel, diagnostics, debugging = { settings.debugOverlay }, onChanged = refresh),
                 heatmap,
+                FocusFeature(this, pipeline, camera, glassesHud, modes, diagnostics, refresh),
             ),
             gestures, glassesHud, findViewById(R.id.featureLine), diagnostics,
         )

@@ -15,8 +15,9 @@ import java.util.TimeZone
  *   Dan Wu,9725003,2,Present,09:05:40,Snapshot 1,3
  *
  * Method: Live view (seen in the glasses, strict attendance rule), Snapshot N
- * (found in room photo N), Manual (ticked by hand), Reviewed (an uncertain
- * match the teacher confirmed). Snapshots: in how many room photos the person
+ * (found in room photo N), Focus (the teacher made a ring around them and they
+ * were recognised), Manual (ticked by hand), Reviewed (an uncertain match the
+ * teacher confirmed). Snapshots: in how many room photos the person
  * was recognised. Absent rows are the "not found" list.
  *
  * Everyone expected is listed, present or not, sorted by group and name.
@@ -43,6 +44,7 @@ object AttendanceCsv {
                         mark.reviewed -> "Reviewed"
                         mark.manual -> "Manual"
                         mark.snapshot != null -> "Snapshot ${mark.snapshot}"
+                        mark.focused -> "Focus"
                         else -> "Live view"
                     },
                     (session.sightings[r.studentId] ?: 0).toString(),

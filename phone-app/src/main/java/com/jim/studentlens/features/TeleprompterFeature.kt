@@ -24,7 +24,7 @@ import kotlin.concurrent.thread
  *
  * Gestures: swipe left = next slide, swipe right = previous (or the other way
  * round, see actions); hand up = scroll on (the text moves up), hand down =
- * scroll back; open palm = pause / resume the automatic scrolling.
+ * scroll back. (Pausing the automatic scrolling is in the actions.)
  *
  * Only the text is kept (teleprompter.json in the app's private storage), not
  * the file, so it is there again after a restart.
@@ -39,7 +39,7 @@ class TeleprompterFeature(
 
     override val key = "teleprompter"
     override val title = "Teleprompter"
-    override val description = "a PowerPoint's notes in the glasses; swipe for slides, open palm to pause"
+    override val description = "a PowerPoint's notes in the glasses; swipe sideways for slides, up/down to scroll"
 
     override var isOn = false
         private set
@@ -112,7 +112,7 @@ class TeleprompterFeature(
             Gesture.SWIPE_RIGHT -> go(if (swipeLeftIsNext) -1 else 1)
             Gesture.SWIPE_UP -> scrollBy(SCROLL_STEP)
             Gesture.SWIPE_DOWN -> scrollBy(-SCROLL_STEP)
-            Gesture.OPEN_PALM -> togglePause()
+            is Gesture.Ring -> Unit // ring focus, not the teleprompter
         }
     }
 

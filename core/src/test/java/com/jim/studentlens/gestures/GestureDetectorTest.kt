@@ -37,12 +37,6 @@ class GestureDetectorTest {
     }
 
     @Test
-    fun recognisesAnOpenHandAndAFist() {
-        assertTrue(GestureDetector.isOpenPalm(hand(0.5f, 0.5f, open = true)))
-        assertFalse(GestureDetector.isOpenPalm(hand(0.5f, 0.5f, open = false)))
-    }
-
-    @Test
     fun aQuickSidewaysMoveIsASwipe() {
         val d = GestureDetector()
         var t = 0L
@@ -98,28 +92,57 @@ class GestureDetectorTest {
         assertEquals(listOf(Gesture.SWIPE_LEFT), gestures)
     }
 
-    @Test
-    fun anOpenPalmHeldStillFiresOnce() {
-        val d = GestureDetector()
-        val gestures = mutableListOf<Gesture>()
-        for (i in 0..60) d.update(i * 33L, hand(0.5f, 0.5f, open = true))?.let { gestures += it } // 2 s
-        assertEquals(listOf(Gesture.OPEN_PALM), gestures)
+    /**
+     * An "OK" sign: thumb and index finger meet in a ring around (x - 0.06, y - 0.12),
+     * middle, ring and little finger up. [closed] = a fist with the thumb on the index finger.
+     */
+    private fun ringHand(x: Float, y: Float, closed: Boolean = false): List<HandPoint> {
+        val p = hand(x, y, open = !closed).toMutableList()
+        fun set(i: Int, dx: Float, dy: Float) { p[i] = HandPoint(x + dx, y + dy) }
+        if (closed) {
+            // Index curled down to the thumb: no loop between them
+            set(6, -0.03f, -0.10f); set(7, -0.03f, -0.08f); set(8, -0.03f, -0.07f)
+            set(3, -0.04f, -0.07f); set(4, -0.03f, -0.07f)
+        } else {
+            // Index bent over towards the thumb; thumb up to meet it; a hole between
+            set(6, -0.04f, -0.16f); set(7, -0.07f, -0.17f); set(8, -0.09f, -0.14f)
+            set(2, -0.05f, -0.05f); set(3, -0.08f, -0.08f); set(4, -0.09f, -0.12f)
+        }
+        return p
     }
 
     @Test
-    fun anOpenPalmFiresAgainAfterTheHandLeaves() {
+    fun aRingHeldStillFiresOnceWithItsCentre() {
+        val d = GestureDetector()
+        val gestures = mutableListOf<Gesture>()
+        for (i in 0..30) d.update(i * 33L, ringHand(0.5f, 0.6f))?.let { gestures += it }
+        val ring = gestures.single() as Gesture.Ring
+        assertEquals(0.44f, ring.x, 0.03f)
+        assertEquals(0.48f, ring.y, 0.04f)
+        assertTrue(ring.radius in 0.01f..0.08f)
+    }
+
+    @Test
+    fun aFistWithTheThumbOnTheIndexFingerIsNoRing() {
+        assertFalse(GestureDetector.isRing(ringHand(0.5f, 0.5f, closed = true)))
+        assertFalse(GestureDetector.isRing(hand(0.5f, 0.5f, open = true)))
+        assertTrue(GestureDetector.isRing(ringHand(0.5f, 0.5f)))
+    }
+
+    @Test
+    fun aRingMustBeHeldStill() {
+        val d = GestureDetector()
+        for (i in 0..30) assertNull(d.update(i * 33L, ringHand(0.3f + i * 0.005f, 0.5f))) // drifting slowly: not aimed, not a swipe
+    }
+
+    @Test
+    fun aRingFiresAgainOnlyAfterItOpens() {
         val d = GestureDetector()
         val gestures = mutableListOf<Gesture>()
         var t = 0L
-        repeat(30) { d.update(t, hand(0.5f, 0.5f, open = true))?.let { gestures += it }; t += 33 }
-        repeat(10) { d.update(t, null); t += 33 }
-        repeat(30) { d.update(t, hand(0.5f, 0.5f, open = true))?.let { gestures += it }; t += 33 }
-        assertEquals(listOf(Gesture.OPEN_PALM, Gesture.OPEN_PALM), gestures)
-    }
-
-    @Test
-    fun aShortOpenPalmIsNothing() {
-        val d = GestureDetector()
-        for (i in 0..10) assertNull(d.update(i * 33L, hand(0.5f, 0.5f, open = true))) // 330 ms
+        repeat(30) { d.update(t, ringHand(0.5f, 0.5f))?.let { gestures += it }; t += 33 }
+        repeat(10) { d.update(t, hand(0.5f, 0.5f, open = true))?.let { gestures += it }; t += 33 }
+        repeat(30) { d.update(t, ringHand(0.5f, 0.5f))?.let { gestures += it }; t += 33 }
+        assertEquals(2, gestures.count { it is Gesture.Ring })
     }
 }

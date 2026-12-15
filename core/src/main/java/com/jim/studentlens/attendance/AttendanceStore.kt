@@ -27,10 +27,17 @@ data class RosterEntry(
 
 /**
  * When someone was marked present, and how: in the live view (strict rule),
- * in snapshot number [snapshot], by hand, or by hand after the teacher
- * confirmed an uncertain match ([reviewed]).
+ * in snapshot number [snapshot], by hand, by hand after the teacher confirmed
+ * an uncertain match ([reviewed]), or by ring focus ([focused]: the teacher
+ * pointed at them and they were recognised).
  */
-data class Mark(val atMs: Long, val manual: Boolean, val reviewed: Boolean = false, val snapshot: Int? = null)
+data class Mark(
+    val atMs: Long,
+    val manual: Boolean,
+    val reviewed: Boolean = false,
+    val snapshot: Int? = null,
+    val focused: Boolean = false,
+)
 
 /** One room photo taken during attendance: what it found (numbers only). */
 data class SnapshotRecord(
@@ -235,6 +242,41 @@ class AttendanceStore(private val dir: File, val reviewMinChecks: Int = 3) {
         return record
     }
 
+    /**
+     * Ring focus recognised [studentId]: marked present (method "Focus"). Returns
+     * true when they are present (also if they already were), false when no list
+     * is open or they are not expected.
+     */
+    @Synchronized
+    fun markFocused(studentId: String, nowMs: Long): Boolean {
+        val current = active ?: return false
+        if (studentId in current.marks) return true
+        if (current.roster.none { it.studentId == studentId }) return false
+        replace(current.copy(marks = current.marks + (studentId to Mark(nowMs, manual = false, focused = true))))
+        return true
+    }
+
+    /**
+     * A single uncertain match the teacher deliberately looked at (ring focus):
+     * straight onto the review list, like an uncertain snapshot match.
+     */
+    @Synchronized
+    fun addForReview(studentId: String, score: Float, lookAlike: String?, nowMs: Long): Boolean {
+        val current = active ?: return false
+        if (studentId in current.marks || current.roster.none { it.studentId == studentId }) return false
+        val old = current.reviews[studentId]
+        if (old?.dismissed == true) return false
+        val better = old == null || score > old.bestScore
+        replace(current.copy(reviews = current.reviews + (studentId to Review(
+            checks = (old?.checks ?: 0) + 1,
+            bestScore = if (better) score else old!!.bestScore,
+            lookAlike = if (better) lookAlike else old!!.lookAlike,
+            lastAtMs = nowMs,
+            fromSnapshot = true,
+        ))))
+        return true
+    }
+
     /** The teacher confirmed an uncertain match: marked present by hand, noted as reviewed. */
     @Synchronized
     fun confirmReview(sessionId: String, studentId: String, nowMs: Long) {
@@ -353,7 +395,7 @@ class AttendanceStore(private val dir: File, val reviewMinChecks: Int = 3) {
         .put("marks", JSONArray().apply {
             s.marks.forEach { (id, m) ->
                 put(JSONObject().put("id", id).put("at", m.atMs).put("manual", m.manual).put("reviewed", m.reviewed)
-                    .put("snapshot", m.snapshot ?: JSONObject.NULL))
+                    .put("snapshot", m.snapshot ?: JSONObject.NULL).put("focused", m.focused))
             }
         })
         .put("reviews", JSONArray().apply {
@@ -391,7 +433,7 @@ class AttendanceStore(private val dir: File, val reviewMinChecks: Int = 3) {
             marks = (0 until marks.length()).associate { i ->
                 val m = marks.getJSONObject(i)
                 m.getString("id") to Mark(m.getLong("at"), m.optBoolean("manual", false), m.optBoolean("reviewed", false),
-                    if (m.isNull("snapshot")) null else m.getInt("snapshot"))
+                    if (m.isNull("snapshot")) null else m.getInt("snapshot"), m.optBoolean("focused", false))
             },
             reviews = (0 until reviews.length()).associate { i ->
                 val r = reviews.getJSONObject(i)

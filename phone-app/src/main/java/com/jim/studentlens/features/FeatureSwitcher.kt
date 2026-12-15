@@ -87,16 +87,13 @@ class FeatureSwitcher(
         val takers = features.filter { it.isOn && it.wantsGestures }
         if (takers.isEmpty()) return
         diagnostics.log("gesture: $gesture")
-        hud.flash(
-            when (gesture) {
-                Gesture.SWIPE_LEFT -> "◀ SWIPE"
-                Gesture.SWIPE_RIGHT -> "SWIPE ▶"
-                Gesture.SWIPE_UP -> "▲ SCROLL"
-                Gesture.SWIPE_DOWN -> "▼ SCROLL"
-                Gesture.OPEN_PALM -> "✋"
-            },
-            durationMs = 800,
-        )
+        when (gesture) {
+            Gesture.SWIPE_LEFT -> hud.flash("◀ SWIPE", 800)
+            Gesture.SWIPE_RIGHT -> hud.flash("SWIPE ▶", 800)
+            Gesture.SWIPE_UP -> hud.flash("▲ SCROLL", 800)
+            Gesture.SWIPE_DOWN -> hud.flash("▼ SCROLL", 800)
+            is Gesture.Ring -> Unit // the ring-focus mode shows its own messages
+        }
         takers.forEach { it.onGesture(gesture) }
     }
 

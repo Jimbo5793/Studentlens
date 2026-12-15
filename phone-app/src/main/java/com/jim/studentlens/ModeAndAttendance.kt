@@ -255,6 +255,29 @@ class ModeAndAttendance(
         }
     }
 
+    // ---------- Ring focus ----------
+
+    /**
+     * Ring focus recognised [student]: marked present if attendance is being taken.
+     * Returns what to show after the name, e.g. "✓ PRESENT" (empty without attendance).
+     */
+    fun markFocused(student: Student): String {
+        val session = attendance.active ?: return ""
+        val already = student.id in session.marks
+        if (!attendance.markFocused(student.id, now())) return "NOT IN THIS CLASS"
+        if (!already) diagnostics.log("present (focus): ${student.details.name}")
+        refresh()
+        return if (already) "✓ ALREADY PRESENT" else "✓ PRESENT"
+    }
+
+    /** Ring focus was not sure it is [student]: onto the review list if attendance is being taken. */
+    fun reviewFocused(student: Student, score: Float, lookAlike: Student?): String {
+        if (attendance.active == null) return ""
+        val added = attendance.addForReview(student.id, score, lookAlike?.details?.name, now())
+        refresh()
+        return if (added) "→ REVIEW LIST" else ""
+    }
+
     // ---------- Snapshots ----------
 
     private fun scheduleSnapshot() {

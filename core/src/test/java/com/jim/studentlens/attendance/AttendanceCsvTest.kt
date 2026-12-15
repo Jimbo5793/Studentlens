@@ -69,4 +69,11 @@ class AttendanceCsvTest {
         assertEquals("Ben Jones,9725003,2,Present,09:01:00,Snapshot 2,3", rows.first { it.startsWith("Ben") })
         assertEquals("Anna Smith,9725003,2,Absent,,,1", rows.first { it.startsWith("Anna") })
     }
+
+    @Test
+    fun ringFocusIsNamedFocus() {
+        val focused = session.copy(marks = mapOf("b" to Mark(nineOClock + 120_000, manual = false, focused = true)))
+        val row = AttendanceCsv.build(focused, utc).lines().first { it.startsWith("Ben") }
+        assertEquals("Ben Jones,9725003,2,Present,09:02:00,Focus,0", row)
+    }
 }

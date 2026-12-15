@@ -67,6 +67,9 @@ class MultiFaceRecognizer(private var config: RecognitionConfig) {
 
     class Check(val face: FaceResult, val decision: IdentityDecider.Decision)
 
+    /** Ring focus: aim at ([x], [y]) in frame pixels instead of the crosshair; faces further than [maxDistance] don't count. */
+    class Aim(val x: Float, val y: Float, val maxDistance: Float)
+
     private inner class Track(var face: FaceResult, var lastSeenMs: Long) {
         val decider = IdentityDecider(config)
         var student: Student? = null
@@ -139,6 +142,7 @@ class MultiFaceRecognizer(private var config: RecognitionConfig) {
         skipReason: (FaceResult) -> String?,
         modelId: String,
         attendanceWanted: (Student) -> Boolean = { false },
+        aim: Aim? = null,
         makeTemplate: (FaceResult) -> FloatArray,
     ): Result {
         val seen = follow(faces, nowMs)
@@ -147,7 +151,8 @@ class MultiFaceRecognizer(private var config: RecognitionConfig) {
         val candidateIds = candidates.mapTo(HashSet()) { it.id }
         tracks.filter { it.student != null && it.student!!.id !in candidateIds }.forEach { it.forget() }
 
-        val primaryFace = FaceSelector.pickPrimary(faces, frameWidth, frameHeight, config, lastPrimaryTrackingId)
+        val primaryFace = if (aim != null) FaceSelector.nearest(faces, aim.x, aim.y, aim.maxDistance)
+        else FaceSelector.pickPrimary(faces, frameWidth, frameHeight, config, lastPrimaryTrackingId)
         val primary = seen.firstOrNull { it.face === primaryFace }
         lastPrimaryTrackingId = primaryFace?.trackingId
 
