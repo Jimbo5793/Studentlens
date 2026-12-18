@@ -62,6 +62,7 @@ class FeatureSwitcher(
                     if (checked[i] && !f.isOn) {
                         diagnostics.log("mode on: ${f.key}")
                         f.turnOn()
+                        f.onTurnedOnByUser()
                     } else if (!checked[i] && f.isOn) {
                         diagnostics.log("mode off: ${f.key}")
                         f.turnOff()

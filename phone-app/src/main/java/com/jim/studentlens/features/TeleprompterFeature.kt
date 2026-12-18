@@ -60,24 +60,51 @@ class TeleprompterFeature(
         if (uri != null) load(uri)
     }
 
+    /**
+     * Starts empty: nothing is shown until the teacher opens a presentation (the last
+     * one is offered in the actions). The phone's text box is the teleprompter's
+     * remote: scroll it to scroll the glasses, swipe it to turn the page, tap it
+     * to open a presentation while none is open.
+     */
     override fun turnOn() {
         isOn = true
-        if (slides.isEmpty()) restore()
-        if (slides.isEmpty()) openFile()
+        slides = emptyList()
+        deckName = null
+        index = 0
+        scroll = 0
+        panel.onUserScroll = ::onPhoneScrolled
+        panel.onSwipe = { left -> go(if (left) 1 else -1) }
+        panel.onTap = { if (slides.isEmpty()) openFile() }
         show()
     }
 
+    /** Switched on in the Modes list: ask for the presentation straight away. */
+    override fun onTurnedOnByUser() = openFile()
+
     override fun turnOff() {
         isOn = false
+        panel.onUserScroll = null
+        panel.onSwipe = null
+        panel.onTap = null
         hud.setPanel(null, emptyList(), 0)
         panel.set(key, null)
+    }
+
+    /** The finger scrolled the phone's box: the glasses follow (in proportion – they wrap differently). */
+    private fun onPhoneScrolled(topLine: Int, phoneMax: Int) {
+        val slide = slides.getOrNull(index) ?: return
+        val glassesMax = hud.panelMaxScroll
+        scroll = if (glassesMax == null) topLine else topLine * glassesMax / phoneMax.coerceAtLeast(1)
+        val header = "${slide.number}/${slides.size}" + (slide.title?.let { " · ${it.uppercase()}" } ?: "")
+        hud.setPanel(header, slide.prompt.ifEmpty { listOf("(no text on this slide)") }, scroll)
     }
 
     override fun status(): String =
         if (slides.isEmpty()) "PROMPTER (no file)" else "PROMPTER ${index + 1}/${slides.size}"
 
-    override fun actions() = listOf(
+    override fun actions() = listOfNotNull(
         "Open presentation…" to ::openFile,
+        savedName()?.let { name -> "Open last presentation ($name)" to ::openLast },
         "Next slide" to { go(1) },
         "Previous slide" to { go(-1) },
         "Scroll on" to { scrollBy(SCROLL_STEP) },
@@ -148,7 +175,7 @@ class TeleprompterFeature(
         val slide = slides.getOrNull(index)
         if (slide == null) {
             hud.setPanel("TELEPROMPTER · open a presentation on the phone", emptyList(), 0)
-            panel.set(key, null)
+            panel.set(key, "TELEPROMPTER · tap here to open a presentation")
         } else {
             val header = "${slide.number}/${slides.size}" + (slide.title?.let { " · ${it.uppercase()}" } ?: "")
             val lines = slide.prompt.ifEmpty { listOf("(no text on this slide)") }
@@ -200,6 +227,19 @@ class TeleprompterFeature(
         } catch (e: Exception) {
             diagnostics.log("teleprompter: could not save: $e")
         }
+    }
+
+    /** The name of the presentation saved last time, or null. */
+    private fun savedName(): String? = try {
+        if (file.exists()) JSONObject(file.readText()).optString("name").ifEmpty { null } else null
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun openLast() {
+        restore()
+        scroll = 0
+        if (slides.isEmpty()) toast("The last presentation could not be opened") else show()
     }
 
     private fun restore() {

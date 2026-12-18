@@ -35,6 +35,9 @@ interface Feature {
     /** What the teacher can do with this mode, offered when the line under the chip is tapped. */
     fun actions(): List<Pair<String, () -> Unit>> = emptyList()
 
+    /** Called right after the teacher switched this mode on in the Modes list (not when restored at start-up). */
+    fun onTurnedOnByUser() {}
+
     /** Called when the app closes. */
     fun release() {}
 }
@@ -48,10 +51,48 @@ class PhonePanel(private val view: TextView) {
 
     private val sections = linkedMapOf<String, String>()
 
+    /** The finger scrolled the text: [topLine] is now at the top, out of [maxLines] it can scroll. */
+    var onUserScroll: ((topLine: Int, maxLines: Int) -> Unit)? = null
+    /** A quick sideways swipe on the panel; [left] = towards the left. */
+    var onSwipe: ((left: Boolean) -> Unit)? = null
+    /** A tap on the panel. */
+    var onTap: (() -> Unit)? = null
+
+    /** Set while the app scrolls the text itself, so that isn't taken for the finger. */
+    private var scrollingByApp = false
+
     init {
         // Longer than its 8 lines: scroll it with a finger
         view.movementMethod = android.text.method.ScrollingMovementMethod()
         view.isVerticalScrollBarEnabled = true
+        view.setOnScrollChangeListener { _, _, y, _, _ ->
+            if (scrollingByApp) return@setOnScrollChangeListener
+            val layout = view.layout ?: return@setOnScrollChangeListener
+            onUserScroll?.invoke(layout.getLineForVertical(y), maxScrollLines())
+        }
+        val gestures = android.view.GestureDetector(view.context, object : android.view.GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: android.view.MotionEvent) = true
+
+            override fun onSingleTapUp(e: android.view.MotionEvent): Boolean {
+                val tap = onTap ?: return false
+                tap()
+                return true
+            }
+
+            override fun onFling(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, vx: Float, vy: Float): Boolean {
+                // Clearly sideways and quick: a page turn; up/down stays scrolling
+                if (kotlin.math.abs(vx) < SWIPE_MIN_SPEED || kotlin.math.abs(vx) < 2 * kotlin.math.abs(vy)) return false
+                val swipe = onSwipe ?: return false
+                swipe(vx < 0)
+                return true
+            }
+        })
+        // Watch the touches, but let the text view scroll as before
+        @Suppress("ClickableViewAccessibility")
+        view.setOnTouchListener { _, e ->
+            gestures.onTouchEvent(e)
+            false
+        }
     }
 
     fun set(key: String, text: String?) {
@@ -71,7 +112,14 @@ class PhonePanel(private val view: TextView) {
     fun scrollToLine(line: Int) {
         view.post {
             val layout = view.layout ?: return@post
+            scrollingByApp = true
             view.scrollTo(0, layout.getLineTop(line.coerceIn(0, maxScrollLines())))
+            scrollingByApp = false
         }
+    }
+
+    private companion object {
+        /** Pixels per second for a sideways swipe to count as a page turn. */
+        const val SWIPE_MIN_SPEED = 800f
     }
 }
